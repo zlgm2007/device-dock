@@ -1,0 +1,212 @@
+# DeviceDock 设备坞
+
+**Android 真机池管控 MVP**：把通过 USB / 无线调试连接的 Android 手机集中管理起来，在浏览器里**同时看到多台手机画面、申请独占占用、远程点击滑动输入、重置设备，并全程留痕**。
+
+核心闭环：**设备接入（adb）→ 注册心跳 → 独占租约 → 实时看屏 → 远程操控 → 重置流水线 → 操作审计**。
+
+- 零第三方依赖：只用 Node.js 内置模块，无需 `npm install`；前端原生 ES Module，无需构建。
+- 实时画面默认走 `adb screenrecord`（设备硬件编码 H.264）→ 本机 `ffmpeg` 转 MJPEG → 浏览器 `<img>` 直显，默认目标 **30 FPS**（实测 27~30 FPS）；没有 ffmpeg 或流连续失败时自动退回截图轮询。
+- 多设备同屏：每台在线设备一个常驻面板、各自独立画面流与独立租约，**切换聚焦不会断开或重启画面流**。
+- 连接稳定性：离线抗抖动判定、流会话离线暂停与自动续接、前端退避重连、adb 看门狗自愈、页面内置「运行日志」。
+- 方案来源：[`2026-12-17-调研与方案记录.md`](./2026-12-17-调研与方案记录.md)；当前阶段 P1 MVP（单租户、单宿主）。
+
+---
+
+## 1. 环境要求
+
+| 项 | 要求 |
+|---|---|
+| Node.js | ≥ 20（`node -v` 检查） |
+| 操作系统 | macOS（主验证环境）/ Linux；看门狗「启动即卡死」判定依赖 macOS `ioreg` |
+| adb | Android SDK Platform-Tools（如 `brew install --cask android-platform-tools`，或在 `.env` 指定 `DOCK_ADB`） |
+| ffmpeg | 可选但强烈推荐（如 `brew install ffmpeg`）；缺失时实时画面退回约 2 FPS 的截图轮询 |
+| 数据线 / 扩展坞 | 必须是能传数据的线和带独立电源（PD）的扩展坞；多台手机勿用无源 Hub |
+
+## 2. 快速开始
+
+```bash
+cd ~/Desktop/work/git2/device-dock
+
+# 环境自检：Node / adb / ffmpeg / 设备列表 / 输入注入权限 / 是否亮屏
+npm run check
+
+# 仅真机模式
+npm start
+# 浏览器打开 http://127.0.0.1:8787/
+
+# 演示模式：额外挂载模拟设备 DEMO-0001，无真机也能验证全链路
+npm run demo
+
+# 全部测试（17 项冒烟 + 3 项实时流 + 2 个看门狗场景）
+npm test
+```
+
+端口被占用时会给出提示，可换端口启动：`DOCK_PORT=8788 npm start`。
+
+### 配置
+
+复制 `.env.example` 为 `.env` 按需修改，或直接传环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DOCK_HOST` / `DOCK_PORT` | `127.0.0.1` / `8787` | 控制面监听地址与端口 |
+| `DOCK_ADB` | 自动查找 | adb 可执行文件路径；未设置时按 `ANDROID_HOME`、PATH、常见 SDK 路径查找 |
+| `DOCK_FFMPEG` | 自动查找 | ffmpeg 路径（实时流转码用） |
+| `DOCK_DEMO` | `0` | `1` = 启用模拟演示设备 `DEMO-0001` |
+| `DOCK_POLL_MS` | `2000` | 设备发现 / 心跳轮询间隔（毫秒） |
+| `DOCK_LEASE_TTL_SEC` | `600` | 默认租约时长（秒），到期自动回收 |
+| `DOCK_STREAM` | `1` | `0` = 关闭实时流，全部走截图轮询 |
+| `DOCK_STREAM_FPS` | `30` | 实时流目标帧率（5~60） |
+| `DOCK_STREAM_WIDTH` | `540` | 推送画面宽度（高度按设备比例，取偶数） |
+| `DOCK_STREAM_BITRATE` | `3000000` | 设备端 H.264 码率（bps） |
+| `DOCK_STREAM_Q` | `5` | MJPEG 质量（2~31，越小越清晰、帧越大） |
+| `DOCK_STREAM_MAX_SESSIONS` | `3` | 单设备同时观看实时流的会话上限 |
+| `DOCK_STREAM_GRACE_MS` | `4000` | 设备短暂离线后保留流的宽限期（毫秒） |
+| `DOCK_STREAM_MAX_WAIT_MS` | `300000` | 离线等待恢复的最长时间（毫秒），超时关闭会话 |
+| `DOCK_ADB_WATCHDOG` | 开启 | `0` = 关闭 adb 看门狗 |
+| `DOCK_DATA_DIR` | `data` | 运行时数据目录（`state.json`、`audit.jsonl`） |
+
+> 本机 `.env` 已配置 adb 路径（`/Users/zhouliang/Desktop/work/git3/spiderMT/out/tools/platform-tools/adb`，v37.0.3），ffmpeg 自动使用 `/opt/homebrew/bin/ffmpeg`（7.1.1）。
+
+---
+
+## 3. 使用方法
+
+### 3.1 接入真机
+
+1. 手机连点「版本号」开启开发者选项 → 打开「USB 调试」。
+2. 用**能传数据**的数据线连接 Mac；多台手机接带电源的扩展坞，优先直插机身 USB-C 口。
+3. 手机弹出「允许 USB 调试吗？」→ 勾选「始终允许」并确定。
+4. 运行 `npm run check` 或直接刷新控制台：设备会在 2 秒内自动上线，左侧列表与画面墙出现新面板，自动采集型号 / Android 版本 / 分辨率 / 电量。
+   - `unauthorized`：到手机上确认授权；
+   - `offline`：重新插拔或重新授权。
+5. **小米 / Redmi（MIUI / HyperOS）**：还需打开 开发者选项 →「USB 调试（安全设置）」（需登录小米账号），否则点击/滑动会报 `INJECT_EVENTS`。`npm run check` 会自动探测并提示。
+6. **保持亮屏解锁**：执行 `adb shell svc power stayon usb`，或在开发者选项中开启「充电时屏幕不熄灭」；息屏/锁屏时实时画面不会出帧。
+7. **无线调试**（可选）：手机与 Mac 同一局域网，手机开启「无线调试」→ 先在终端 `adb pair IP:端口` 配对 → 控制台左侧「无线连接」输入 `IP:端口` 点「连接」。
+
+### 3.2 控制台工作台
+
+打开 `http://127.0.0.1:8787/`，界面分三栏：左侧设备列表 / 无线连接 / adb 状态；中间多画面墙；右侧远程控制、设备信息、操作审计、运行日志。
+
+| 操作 | 说明 |
+|---|---|
+| 多画面墙 | 每台设备一个面板，各自一条实时流并行显示；顶部显示名称、占用标签、FPS、电量，底部显示画面模式与状态 |
+| 聚焦设备 | 点击面板或左侧列表即聚焦（高亮边框 +「当前聚焦」角标），右侧控制/信息作用于聚焦设备；**不会中断任何画面流** |
+| 申请 / 释放占用 | 点面板底部「申请占用」或顶部按钮：获取该设备独占租约（默认 600s，可续租）；可同时占用多台；被他人占用时显示占用者 |
+| 点击 / 滑动 | 在聚焦且已占用的画面上**单击** = 点击，**按住拖动** = 滑动（自动换算到设备分辨率，带滑动时长） |
+| 物理按键 | 主页 / 返回 / 多任务 / 电源 / 音量 ± |
+| 文字输入 | 右侧输入框发送文本（`input text`），回车发送 |
+| 重置流水线 | 回到桌面 / 重启设备 / 清除指定包应用数据（`pm clear`） |
+| 操作审计 | 右下角实时显示最近操作（时间、动作、操作者、详情、耗时、成功/失败），并落盘 `data/audit.jsonl` |
+| 运行日志 | 右侧「运行日志」实时滚动服务端日志（启动、设备上下线、流暂停/续接、看门狗自愈、错误），按级别着色，无需查看后台终端 |
+
+### 3.3 多设备与连接稳定性
+
+- 每台设备独立租约、独立画面流、独立重连计数，一台设备异常不影响其他设备。
+- 设备列表**连续 2 轮（约 4 秒）缺失**才判定离线，过滤 USB 重枚举的瞬时闪断。
+- 实时流在设备短暂离线后先给 4 秒宽限；超过后**保留浏览器连接、暂停管道**，设备恢复后在同一连接上自动续接出帧（最长等待 5 分钟）。
+- 前端流连接失败按 0.7 / 1.4 / 2.8 / 5.6 秒退避重连，连续 4 次失败降级为截图轮询并提示。
+- **adb 看门狗**：已登记设备全部消失超过 10 秒，或启动时 USB 树里有 Android 但 `adb devices` 始终为空，自动 `adb kill-server && adb start-server`（前 3 次间隔 30 秒，之后 5 分钟一次；`DOCK_ADB_WATCHDOG=0` 关闭）。
+
+### 3.4 演示模式
+
+`npm run demo` 会在真机之外挂载 `DEMO-0001`（面板带 `DEMO` 标签），可完整走一遍：
+
+> 申请占用 → 点「备忘录」→ 发送文字 → 点「返回」→ 点「计算器」→ 点 `7 + 8 =`（显示 15）→ 重置流水线：清应用数据 → 释放设备。
+
+### 3.5 用 curl 调 API
+
+完整接口与示例见 [doc/API.md](./doc/API.md)。最小流程：
+
+```bash
+BASE=http://127.0.0.1:8787
+curl -s $BASE/api/devices                                     # 查看设备
+LEASE=$(curl -s -X POST $BASE/api/devices/DEMO-0001/lease \
+  -H 'content-type: application/json' -d '{"holder":"cli"}' \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["lease"]["id"])')
+curl -s -X POST $BASE/api/devices/DEMO-0001/action \
+  -H 'content-type: application/json' \
+  -d "{\"leaseId\":\"$LEASE\",\"type\":\"tap\",\"x\":300,\"y\":1000}"
+curl -s -X POST $BASE/api/devices/DEMO-0001/release \
+  -H 'content-type: application/json' -d "{\"leaseId\":\"$LEASE\"}"
+```
+
+---
+
+## 4. 常见问题速查
+
+| 现象 | 处理 |
+|---|---|
+| 页面「等待设备接入」 | 先 `adb devices -l`；为空则查数据线/扩展坞供电/授权；看页面「运行日志」是否有看门狗重启 adb 的记录 |
+| 在充电但电脑看不到手机 | 多为充电线（无数据芯）或半枚举；换能传数据的线直插 Mac，解锁后把通知栏「USB 用途」切到「传输文件」，重开 USB 调试 |
+| `unauthorized` | 在手机上点「允许 USB 调试」并勾选始终允许；没弹窗就关开一次 USB 调试或重插 |
+| MIUI 点不动 / 报 `INJECT_EVENTS` | 开发者选项 →「USB 调试（安全设置）」（需登录小米账号） |
+| 画面全黑 / 一直连接中 | 解锁并保持亮屏；运行日志看 ffmpeg 是否可用、`[stream]` 是否报错 |
+| FPS 显示 0 | 静态画面下 `screenrecord` 不出帧属正常，滑动/动画时恢复 |
+| 画面卡顿、慢于操作 | 先查 USB 链路速率（`system_profiler SPUSBHostDataType`）：若为 `12 Mb/s` 说明降到了 USB 1.1，多路会拥塞，直插 Mac 或换扩展坞；临时可降 `DOCK_STREAM_BITRATE=1500000`、`DOCK_STREAM_WIDTH=480` |
+| 两台后频繁离线 | 扩展坞必须接 PD 电源；看运行日志中 `[pool]` / `[dock]` 记录 |
+| 端口 8787 被占用 | `lsof -nP -iTCP:8787 -sTCP:LISTEN` 停掉旧进程，或 `DOCK_PORT=8788 npm start` |
+
+更完整的排查步骤见 [doc/部署运维与故障排查.md](./doc/部署运维与故障排查.md)。
+
+---
+
+## 5. 项目目录
+
+```
+dock-control/                 控制面（Node.js，零依赖）
+  server.js                   HTTP 入口 + 静态资源托管
+  api.js                      路由、JSON 解析、参数校验、错误映射
+  pool.js                     设备注册表 + 心跳轮询 + 独占租约 + 审计 + 指标
+  stream.js                   实时流会话：screenrecord → ffmpeg → MJPEG（抽帧/背压/离线等待续接）
+  stream-codec.js             JpegFramer 拆帧、ffmpeg 定位、PNG→JPEG 种子帧
+  logbook.js                  内存环形日志 + console 包装
+  actions.js                  动作校验 / keycode 映射 / shell 转义
+  adb-provider.js             adb 通道：发现、属性、截屏、输入、重启、无线连接、adb server 恢复
+  adb-watchdog.js             adb 自愈看门狗
+  demo-provider.js / demo-device.js / demo-render.js / demo-shared.js   演示设备通道
+  config.js                   .env 加载与配置
+dock-web/                     Web 控制台（原生 ESM，无构建）
+  index.html / style.css      页面与样式
+  app.js                      状态、轮询、租约/动作、事件绑定
+  wall.js                     多设备画面墙：常驻面板 + 流/轮询/重连
+  render.js                   侧栏、顶部、设备信息、审计、日志渲染
+scripts/check-env.js          环境自检
+tests/                        smoke.mjs / stream.mjs / watchdog.mjs
+doc/                          技术文档（见下）
+data/                         运行时数据（state.json、audit.jsonl）
+```
+
+---
+
+## 6. 测试
+
+`npm test` 全部通过：`smoke.mjs` 17 项 + `stream.mjs` 3 项 + `watchdog.mjs` 2 个场景。测试不依赖真机（使用演示设备、假 adb 脚本与 mock），使用随机端口与临时数据目录，不影响正在运行的服务。
+
+覆盖点：健康检查、设备注册与属性、空闲看屏、租约互斥与释放、点击/滑动/按键/文字/计算器、重置清数据、非法参数、审计落盘、日志增量、JPEG 拆帧、MJPEG 管道与抽帧、流离线暂停与恢复续接、看门狗触发与退避。详见 [doc/测试与验收.md](./doc/测试与验收.md)。
+
+---
+
+## 7. 技术文档
+
+| 文档 | 内容 |
+|---|---|
+| [doc/架构设计.md](./doc/架构设计.md) | 分层架构、模块职责、设备状态机、租约、审计与持久化、日志、配置 |
+| [doc/实时流设计.md](./doc/实时流设计.md) | screenrecord → ffmpeg → MJPEG 全链路、绝对时间表抽帧、离线自愈、前端状态机、性能实测与瓶颈排查 |
+| [doc/API.md](./doc/API.md) | HTTP API 清单、请求/响应示例、错误码、curl 示例 |
+| [doc/部署运维与故障排查.md](./doc/部署运维与故障排查.md) | 环境要求、启动与配置、真机接入、USB 供电/速率、故障排查手册 |
+| [doc/测试与验收.md](./doc/测试与验收.md) | 测试套件、真机实测数据、验收指标对照、已知限制 |
+| [doc/开发指南.md](./doc/开发指南.md) | 工程约定、如何扩展 Provider / 动作 / API / 前端、调试方法、演进建议 |
+
+---
+
+## 8. 已知限制与后续方向
+
+- 仅监听 `127.0.0.1` 且**无鉴权、无 TLS**，对外暴露前必须补充认证与网络隔离。
+- 单进程单宿主、单租户；无队列调度、配额计量、多主机管理；数据落本地 JSON/JSONL。
+- 输入走 `adb shell input`（每次约 100~200ms），非 minitouch；锁屏/息屏无法远程点亮。
+- MJPEG 每帧独立 JPEG，延迟约 200~400ms，未满足「操作延迟 <150ms」的严格指标；后续可换 scrcpy server + WebRTC / WebCodecs。
+- 未实现 APK 安装、设备别名 UI 编辑、Appium/自动化与流式模型接入。
+- **画面质量高度依赖 USB 链路**：扩展坞/线材若协商到 USB 1.1（12 Mb/s），多路必卡；请确认 `Link Speed` 为 480 Mb/s 或 5 Gb/s 以上。
+
+后续路线：scrcpy/minitouch 降延迟 → 单设备共享编码广播 → 鉴权/多租户/配额 → SQLite 持久化与调度 → 自动化/模型接入。

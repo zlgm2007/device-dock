@@ -1,0 +1,154 @@
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const config = require('./config');
+const { AdbProvider, findAdb } = require('./adb-provider');
+const { DemoProvider } = require('./demo-provider');
+const { DevicePool } = require('./pool');
+const { createApi, sendJson } = require('./api');
+const { StreamHub } = require('./stream');
+const { startAdbWatchdog } = require('./adb-watchdog');
+const { LogBook, createLogger } = require('./logbook');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function serveStatic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { error: '不支持的请求方法' });
+    return;
+  }
+  const safePath = pathname === '/' ? '/index.html' : pathname;
+  const filePath = path.join(config.webDir, path.normalize(safePath));
+  if (!filePath.startsWith(config.webDir)) {
+    sendJson(res, 403, { error: '禁止访问' });
+    return;
+  }
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      sendJson(res, 404, { error: '页面不存在' });
+      return;
+    }
+    const type = MIME[path.extname(filePath)] || 'application/octet-stream';
+    res.writeHead(200, {
+      'Content-Type': type,
+      'Cache-Control': 'no-store',
+      'Content-Length': data.length,
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+}
+
+async function buildContext({ logger = console } = {}) {
+  const providers = [];
+
+  const adbPath = findAdb(config.adbPath);
+  if (adbPath) {
+    const adb = new AdbProvider(adbPath);
+    const ok = await adb.init();
+    if (ok) adb.initStream(config);
+    providers.push(adb);
+    logger.log(`[dock] adb: ${ok ? `就绪 (${adb.version})` : `初始化失败 (${adb.lastError})`} · ${adbPath}`);
+    if (ok) {
+      logger.log(
+        `[dock] 实时画面: ${
+          adb.supportsStream
+            ? `screenrecord + ffmpeg → MJPEG · ${config.streamFps}fps · ${config.streamWidth}px 宽`
+            : 'ffmpeg 不可用或已禁用，使用截图轮询（较慢）'
+        }`,
+      );
+    }
+  } else {
+    logger.warn('[dock] 未找到 adb：真机通道不可用（可设置 DOCK_ADB 或在 PATH 中提供 adb）');
+  }
+
+  if (config.demo) {
+    const demo = new DemoProvider();
+    await demo.init();
+    providers.push(demo);
+    logger.log('[dock] 演示设备: 已启用 (DEMO-0001)');
+  }
+
+  const pool = new DevicePool({ providers, config, logger });
+  return { providers, pool };
+}
+
+async function main() {
+  const logbook = new LogBook();
+  const logger = createLogger({ logbook });
+  const { providers, pool } = await buildContext({ logger });
+  await pool.refresh();
+  pool.start();
+  const watchdog = startAdbWatchdog({
+    providers,
+    pool,
+    config,
+    logger,
+    onRecover: (runs) => {
+      pool.audit('adb.recovered', { detail: `adb 列表为空，自动重启 adb 服务（第 ${runs} 次）` });
+    },
+  });
+  const hub = new StreamHub({ pool, config, logger });
+  const handleApi = createApi({ pool, providers, config, hub, logbook });
+
+  const server = http.createServer((req, res) => {
+    let url;
+    try {
+      url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      sendJson(res, 400, { error: '非法请求地址' });
+      return;
+    }
+    if (url.pathname.startsWith('/api/')) {
+      handleApi(req, res, url);
+      return;
+    }
+    serveStatic(req, res, url.pathname);
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[dock] 启动失败：端口 ${config.port} 已被占用（${config.host}:${config.port}）`);
+      console.error('[dock] 处理方式：停掉占用该端口的旧进程，或换端口启动：DOCK_PORT=8788 npm run demo');
+      process.exit(1);
+    }
+    console.error('[dock] 服务异常：', err);
+    process.exit(1);
+  });
+
+  server.listen(config.port, config.host, () => {
+    logger.log(`[dock] DeviceDock MVP v${config.version} 已启动`);
+    logger.log(`[dock] 控制台: http://${config.host}:${config.port}`);
+    logger.log(`[dock] 数据目录: ${config.dataDir}`);
+  });
+
+  const shutdown = () => {
+    logger.log('[dock] 正在退出…');
+    watchdog?.stop();
+    hub.stopAll();
+    pool.stop();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('[dock] 启动失败：', err);
+    process.exit(1);
+  });
+}
+
+module.exports = { main, serveStatic };

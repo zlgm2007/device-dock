@@ -1,0 +1,58 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+
+function loadDotEnv(file) {
+  if (!fs.existsSync(file)) return;
+  const raw = fs.readFileSync(file, 'utf8');
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
+loadDotEnv(path.join(ROOT, '.env'));
+
+function num(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+const config = {
+  root: ROOT,
+  version: pkg.version,
+  host: process.env.DOCK_HOST || '127.0.0.1',
+  port: num(process.env.DOCK_PORT, 8787),
+  adbPath: process.env.DOCK_ADB || '',
+  demo: process.env.DOCK_DEMO === '1',
+  dataDir: process.env.DOCK_DATA_DIR ? path.resolve(ROOT, process.env.DOCK_DATA_DIR) : path.join(ROOT, 'data'),
+  pollMs: Math.max(500, num(process.env.DOCK_POLL_MS, 2000)),
+  leaseTtlSec: Math.max(30, num(process.env.DOCK_LEASE_TTL_SEC, 600)),
+  webDir: path.join(ROOT, 'dock-web'),
+
+  // 实时画面：adb screenrecord(H.264) → ffmpeg → MJPEG 推流；失败/关闭时退回截图轮询
+  ffmpegPath: process.env.DOCK_FFMPEG || '',
+  streamEnabled: process.env.DOCK_STREAM !== '0',
+  streamFps: Math.min(60, Math.max(5, num(process.env.DOCK_STREAM_FPS, 30))),
+  streamWidth: Math.min(1080, Math.max(240, num(process.env.DOCK_STREAM_WIDTH, 540))),
+  streamBitrate: Math.max(500000, num(process.env.DOCK_STREAM_BITRATE, 3000000)),
+  streamQuality: Math.min(31, Math.max(2, num(process.env.DOCK_STREAM_Q, 5))),
+  streamMaxSessions: Math.max(1, num(process.env.DOCK_STREAM_MAX_SESSIONS, 3)),
+  streamOfflineGraceMs: Math.max(0, num(process.env.DOCK_STREAM_GRACE_MS, 4000)),
+  streamMaxWaitMs: Math.max(10000, num(process.env.DOCK_STREAM_MAX_WAIT_MS, 300000)),
+};
+
+module.exports = config;

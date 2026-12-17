@@ -1,0 +1,287 @@
+import { renderAll, renderHealth, renderAudit, renderLogs, canControlDevice, fmtTime } from './render.js';
+import { DeviceWall } from './wall.js';
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  devices: [],
+  selectedId: null,
+  leases: new Map(), // deviceId -> leaseId：每台设备独立租约，可同时占用多台
+  warnedExpired: new Set(),
+  health: null,
+  audit: [],
+  logs: [],
+  logCursor: 0,
+  holder: (() => {
+    let h = localStorage.getItem('dock-holder');
+    if (!h) {
+      h = 'web-' + Math.random().toString(36).slice(2, 7);
+      localStorage.setItem('dock-holder', h);
+    }
+    return h;
+  })(),
+};
+
+let wall = null;
+
+function deviceOf(id) {
+  return state.devices.find((d) => d.id === id) || null;
+}
+
+function selectedDev() {
+  return deviceOf(state.selectedId);
+}
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function toast(message, kind = '', ms = 2600) {
+  const root = $('toast-root');
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = message;
+  root.appendChild(el);
+  setTimeout(() => el.remove(), ms);
+}
+
+// ---------- selection & lease ----------
+// 切换聚焦设备只更新高亮与右侧面板，不触碰任何画面流 → 在线设备流保持不断。
+function selectDevice(id) {
+  if (!id || !deviceOf(id) || state.selectedId === id) return;
+  state.selectedId = id;
+  renderAll(state);
+  wall.sync();
+}
+
+async function toggleLease(id) {
+  const dev = deviceOf(id);
+  if (!dev) return;
+  try {
+    if (state.leases.has(id)) {
+      await api('POST', `/api/devices/${encodeURIComponent(id)}/release`, { leaseId: state.leases.get(id) });
+      state.leases.delete(id);
+      toast(`已释放 ${dev.label}`);
+    } else {
+      const res = await api('POST', `/api/devices/${encodeURIComponent(id)}/lease`, { holder: state.holder });
+      state.leases.set(id, res.lease.id);
+      state.warnedExpired.delete(id);
+      toast(`已占用 ${dev.label} · 租约至 ${fmtTime(res.lease.expiresAt)}`, 'ok');
+    }
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+  await refreshDevices();
+  refreshAudit();
+}
+
+async function sendAction(deviceId, action, label) {
+  const dev = deviceOf(deviceId);
+  if (!dev) return;
+  if (!canControlDevice(state, dev)) {
+    if (!dev.online) {
+      toast(dev.state === 'unauthorized' ? '请先在手机上授权 USB 调试' : '设备不在线', 'error');
+    } else if (!dev.lease) {
+      toast(`请先占用 ${dev.label}（点击面板上的「申请占用」）`, 'error');
+    } else {
+      toast(`设备已被 ${dev.lease.holder} 占用`, 'error');
+    }
+    return;
+  }
+  try {
+    const result = await api('POST', `/api/devices/${encodeURIComponent(deviceId)}/action`, {
+      ...action,
+      leaseId: state.leases.get(deviceId),
+    });
+    if (label) toast(`${dev.label} · ${label} · ${result.durationMs}ms`, 'ok', 1300);
+    refreshAudit();
+  } catch (err) {
+    toast(err.message, 'error');
+    refreshDevices();
+    refreshAudit();
+  }
+}
+
+function handleGesture(id, gesture) {
+  sendAction(id, gesture, gesture.type === 'swipe' ? '滑动' : null);
+}
+
+// ---------- data polling ----------
+async function refreshDevices() {
+  try {
+    const data = await api('GET', '/api/devices');
+    state.devices = data.devices;
+    const alive = new Set();
+    for (const dev of state.devices) {
+      alive.add(dev.id);
+      const mine = dev.lease && dev.lease.holder === state.holder;
+      if (mine) {
+        state.leases.set(dev.id, dev.lease.id);
+        state.warnedExpired.delete(dev.id);
+      } else {
+        if (state.leases.has(dev.id) && !state.warnedExpired.has(dev.id)) {
+          state.warnedExpired.add(dev.id);
+          toast(`${dev.label} 占用已过期，设备已自动释放`, 'error');
+        }
+        state.leases.delete(dev.id);
+      }
+    }
+    for (const id of [...state.leases.keys()]) if (!alive.has(id)) state.leases.delete(id);
+    if (!state.selectedId || !deviceOf(state.selectedId)) {
+      state.selectedId = state.devices.length ? state.devices[0].id : null;
+    }
+    renderAll(state);
+    wall.sync();
+  } catch {
+    /* keep last known state */
+  }
+}
+
+async function refreshAudit() {
+  try {
+    const data = await api('GET', '/api/audit?limit=50');
+    state.audit = data.entries;
+    renderAudit(state);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function refreshLogs() {
+  try {
+    const data = await api('GET', '/api/logs?limit=200');
+    const entries = data.entries || [];
+    if (!entries.length) return;
+    const newest = entries[entries.length - 1].id;
+    if (state.logCursor && newest < state.logCursor) state.logs = []; // 服务重启后日志 id 重新计数
+    const fresh = entries.filter((e) => e.id > state.logCursor);
+    if (!fresh.length) return;
+    state.logs = state.logs.concat(fresh).slice(-250);
+    state.logCursor = newest;
+    renderLogs(state);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function refreshHealth() {
+  try {
+    const h = await api('GET', '/api/health');
+    state.health = h;
+    renderHealth(h);
+    if (wall) wall.sync();
+  } catch {
+    $('adb-status').innerHTML = '<span class="dot dot-warn"></span><span>服务连接中断</span>';
+  }
+}
+
+// ---------- events ----------
+function bindEvents() {
+  $('device-list').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-id]');
+    if (item) selectDevice(item.dataset.id);
+  });
+
+  $('lease-btn').addEventListener('click', () => {
+    if (state.selectedId) toggleLease(state.selectedId);
+  });
+
+  document.querySelectorAll('.keybtn[data-key]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!state.selectedId) return;
+      sendAction(state.selectedId, { type: 'key', key: btn.dataset.key }, `按键 ${btn.textContent.trim()}`);
+    });
+  });
+
+  const sendText = () => {
+    const input = $('text-input');
+    const text = input.value;
+    if (!text.trim() || !state.selectedId) return;
+    sendAction(state.selectedId, { type: 'text', text }, '已发送文字');
+    input.value = '';
+  };
+  $('text-send').addEventListener('click', sendText);
+  $('text-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendText();
+  });
+
+  $('reset-home').addEventListener('click', () => {
+    if (state.selectedId) sendAction(state.selectedId, { type: 'reset', mode: 'home' }, '回到桌面');
+  });
+  $('reset-reboot').addEventListener('click', () => {
+    const dev = selectedDev();
+    if (!dev) return;
+    const isDemo = dev.provider === 'demo';
+    const ok = isDemo || window.confirm(`确认重启设备 ${dev.label}？设备会短暂离线并自动重新上线。`);
+    if (ok) sendAction(dev.id, { type: 'reset', mode: 'reboot' }, '重启设备');
+  });
+  $('reset-pkg').addEventListener('click', () => {
+    const dev = selectedDev();
+    if (!dev) return;
+    const input = $('pkg-input');
+    const pkg = input.value.trim();
+    if (!pkg) {
+      toast('请输入包名，例如 com.example.app', 'error');
+      input.focus();
+      return;
+    }
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(pkg)) {
+      toast('包名格式不正确', 'error');
+      return;
+    }
+    sendAction(dev.id, { type: 'reset', mode: 'package', package: pkg }, '清除应用数据');
+  });
+
+  $('connect-btn').addEventListener('click', async () => {
+    const input = $('connect-input');
+    const address = input.value.trim();
+    if (!address) return;
+    const btn = $('connect-btn');
+    btn.disabled = true;
+    try {
+      const res = await api('POST', '/api/devices/connect', { address });
+      toast(res.output || '连接指令已发送', 'ok');
+      input.value = '';
+      await refreshDevices();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+async function init() {
+  wall = new DeviceWall({
+    wallEl: $('device-wall'),
+    emptyEl: $('wall-empty'),
+    state,
+    actions: { onSelect: selectDevice, onLease: toggleLease, onGesture: handleGesture },
+    toast,
+  });
+  bindEvents();
+  renderAll(state);
+  await refreshHealth();
+  await refreshDevices();
+  await refreshAudit();
+  await refreshLogs();
+  setInterval(refreshDevices, 2000);
+  setInterval(refreshAudit, 2500);
+  setInterval(refreshLogs, 1500);
+  setInterval(refreshHealth, 5000);
+}
+
+init();

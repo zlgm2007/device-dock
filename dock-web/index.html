@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeviceDock 设备坞</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">◈</div>
+        <div>
+          <div class="brand-name">DeviceDock</div>
+          <div class="brand-sub">设备坞 · 真机池 MVP</div>
+        </div>
+      </div>
+
+      <div class="side-title"><span>设备列表</span><span id="device-count" class="count">0</span></div>
+      <div id="device-list" class="device-list"></div>
+
+      <div class="side-connect">
+        <div class="side-title"><span>无线连接</span></div>
+        <div class="connect-row">
+          <input id="connect-input" placeholder="192.168.1.20:5555" autocomplete="off" spellcheck="false" />
+          <button id="connect-btn" class="btn btn-ghost">连接</button>
+        </div>
+        <div class="hint">手机开启「无线调试」后输入 IP:端口</div>
+      </div>
+
+      <div class="side-footer">
+        <div id="adb-status" class="status-line"><span class="dot dot-muted"></span><span>检测 adb…</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="device-title">选择一台设备</h1>
+          <div id="device-subtitle" class="subtitle">从左侧选择设备，或连接 USB 真机 / 无线调试设备</div>
+        </div>
+        <div class="topbar-actions">
+          <span id="demo-badge" class="pill pill-violet" hidden>演示设备</span>
+          <span id="lease-pill" class="pill pill-muted">未占用</span>
+          <button id="lease-btn" class="btn btn-primary" disabled>申请占用</button>
+        </div>
+      </header>
+
+      <section class="workspace">
+        <div class="wall-wrap">
+          <div id="device-wall" class="device-wall"></div>
+          <div id="wall-empty" class="wall-empty">
+            <div class="placeholder-icon">▢</div>
+            <div class="wall-empty-title">暂无在线设备</div>
+            <div class="hint">用 USB 连接 Android 手机并开启「USB 调试」<br />或使用演示模式（DOCK_DEMO=1）</div>
+          </div>
+          <div class="wall-tip">
+            <b>单击</b>画面 = 点击 · <b>按住拖动</b> = 滑动 · 每台设备独立画面流，切换聚焦不会中断画面
+          </div>
+        </div>
+
+        <aside class="inspector">
+          <div class="card">
+            <div class="card-head">
+              <h2>远程控制</h2>
+              <span id="control-hint" class="hint">选择设备后可操作</span>
+            </div>
+            <div class="key-row">
+              <button class="keybtn" data-key="home"><span class="kb-glyph">⌂</span>主页</button>
+              <button class="keybtn" data-key="back"><span class="kb-glyph">‹</span>返回</button>
+              <button class="keybtn" data-key="recents"><span class="kb-glyph">▢</span>多任务</button>
+            </div>
+            <div class="key-row">
+              <button class="keybtn" data-key="power"><span class="kb-glyph">⏻</span>电源</button>
+              <button class="keybtn" data-key="volume_up"><span class="kb-glyph">＋</span>音量+</button>
+              <button class="keybtn" data-key="volume_down"><span class="kb-glyph">－</span>音量−</button>
+            </div>
+            <div class="text-row">
+              <input id="text-input" placeholder="输入文字发送到设备（input text）" maxlength="200" autocomplete="off" />
+              <button id="text-send" class="btn btn-primary">发送</button>
+            </div>
+
+            <div class="divider"></div>
+            <div class="sub-title">重置流水线</div>
+            <div class="key-row">
+              <button class="keybtn" id="reset-home"><span class="kb-glyph">⌂</span>回到桌面</button>
+              <button class="keybtn keybtn-danger" id="reset-reboot"><span class="kb-glyph">↻</span>重启设备</button>
+            </div>
+            <div class="text-row">
+              <input id="pkg-input" placeholder="包名，如 com.example.app" autocomplete="off" spellcheck="false" />
+              <button id="reset-pkg" class="btn btn-ghost">清数据</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h2>设备信息</h2><span id="info-state" class="hint">--</span></div>
+            <div class="info-grid" id="info-grid">
+              <div class="empty-inline">尚未选择设备</div>
+            </div>
+          </div>
+
+          <div class="card audit-card">
+            <div class="card-head"><h2>操作审计</h2><span class="hint">最新在上</span></div>
+            <div id="audit-list" class="audit-list"></div>
+          </div>
+
+          <div class="card log-card">
+            <div class="card-head"><h2>运行日志</h2><span class="hint">实时 · 最新在下</span></div>
+            <div id="log-list" class="log-list"><div class="log-empty">暂无运行日志</div></div>
+          </div>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-root" class="toast-root"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
