@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DeviceDock · 设备坞工作台</title>
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/network.css" />
 </head>
 <body>
   <div class="studio">
@@ -94,6 +95,13 @@
 
       <!-- 右侧远程控制与详情面板 -->
       <aside class="inspector">
+        <!-- 右侧顶层切换：设备控制 / 手机网络（抓包独立成 tab，不占用底部日志区） -->
+        <div class="insp-tabs" role="tablist">
+          <button type="button" class="insp-tab active" data-insp="control" role="tab">设备控制</button>
+          <button type="button" class="insp-tab" data-insp="network" role="tab">手机网络 <span id="net-badge" class="tab-count" hidden>0</span></button>
+        </div>
+
+        <div class="insp-pane active" data-insp-pane="control">
         <!-- 聚焦设备状态与占用卡片 -->
         <section class="card focus-card">
           <div class="focus-head">
@@ -201,6 +209,41 @@
             <div id="log-list" class="log-list"><div class="log-empty">暂无运行日志</div></div>
           </div>
         </section>
+        </div>
+
+        <!-- 手机网络请求（独立 tab，整块空间用于抓包状态与请求列表） -->
+        <div class="insp-pane" data-insp-pane="network">
+          <section class="card net-card">
+            <div class="net-head">
+              <div class="net-title-row">
+                <h2>手机网络请求</h2>
+                <span id="net-status-hint" class="hint">选择设备后可查看</span>
+              </div>
+              <div class="net-actions">
+                <select id="net-mode" class="net-select" title="HTTPS 处理方式">
+                  <option value="mitm">HTTPS 解密</option>
+                  <option value="tunnel">仅记录域名</option>
+                </select>
+                <button id="net-toggle" class="btn btn-primary btn-sm" disabled>开始抓包</button>
+                <button id="net-clear" class="btn btn-ghost btn-sm" disabled>清空</button>
+                <button id="net-export" class="btn btn-ghost btn-sm" disabled title="导出标准 HAR 1.2（可导入 Chrome DevTools / Charles）">导出 HAR</button>
+              </div>
+            </div>
+            <div id="net-ca-bar" class="net-ca-bar" hidden></div>
+            <div class="net-filter-row">
+              <input id="net-filter" class="net-filter-input" placeholder="筛选：域名 / 路径 / App" autocomplete="off" spellcheck="false" />
+              <select id="net-status-filter" class="net-select" title="按状态筛选">
+                <option value="all">全部状态</option>
+                <option value="2xx">2xx</option>
+                <option value="3xx">3xx</option>
+                <option value="4xx">4xx</option>
+                <option value="5xx">5xx</option>
+                <option value="err">失败 / 隧道</option>
+              </select>
+            </div>
+            <div id="net-list" class="net-list"><div class="log-empty">暂无网络请求</div></div>
+          </section>
+        </div>
       </aside>
     </div>
   </div>

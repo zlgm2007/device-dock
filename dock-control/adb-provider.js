@@ -148,6 +148,19 @@ function parseProps(stdout) {
   };
 }
 
+/** 从 dumpsys activity activities 输出解析前台包名（兼容原生 / MIUI / HyperOS 字段） */
+function parseForegroundPackage(stdout) {
+  const lines = String(stdout || '').split(/\r?\n/);
+  const focused = lines.filter((line) => /(topResumedActivity|mResumedActivity|ResumedActivity)/.test(line));
+  const re = /ActivityRecord\{[^}]*?\s([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)\/[^\s}]+/;
+  for (const line of focused) {
+    const m = line.match(re);
+    if (m) return m[1];
+  }
+  const fallback = String(stdout || '').match(/\s([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)\/[a-zA-Z0-9_.$]+/);
+  return fallback ? fallback[1] : null;
+}
+
 class AdbProvider {
   constructor(adbPath) {
     this.name = 'adb';
@@ -309,6 +322,49 @@ class AdbProvider {
     }
   }
 
+  // ---------- 网络抓包辅助（系统代理 / 端口反连 / 前台 App） ----------
+
+  async reverseAdd(serial, devicePort, hostPort) {
+    await runText(this.adb, ['-s', serial, 'reverse', `tcp:${devicePort}`, `tcp:${hostPort}`], 5000);
+  }
+
+  async reverseRemove(serial, devicePort) {
+    try {
+      await runText(this.adb, ['-s', serial, 'reverse', '--remove', `tcp:${devicePort}`], 5000);
+    } catch {
+      /* 规则不存在时忽略 */
+    }
+  }
+
+  async getGlobalProxy(serial) {
+    const { stdout } = await runText(
+      this.adb,
+      ['-s', serial, 'shell', 'settings', 'get', 'global', 'http_proxy'],
+      5000,
+    );
+    const value = stdout.trim();
+    if (!value || value === 'null' || value === ':0') return null;
+    return value;
+  }
+
+  async setGlobalProxy(serial, value) {
+    await runText(this.adb, ['-s', serial, 'shell', 'settings', 'put', 'global', 'http_proxy', value || ':0'], 5000);
+  }
+
+  async push(serial, localPath, remotePath) {
+    await runText(this.adb, ['-s', serial, 'push', localPath, remotePath], 15000);
+  }
+
+  async foregroundPackage(serial) {
+    try {
+      const script = 'dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity|ResumedActivity"';
+      const { stdout } = await runText(this.adb, ['-s', serial, 'shell', script], 6000);
+      return parseForegroundPackage(stdout);
+    } catch {
+      return null;
+    }
+  }
+
   async connect(address) {
     const { stdout, stderr } = await runText(this.adb, ['connect', address], 8000);
     const text = `${stdout} ${stderr}`.trim();
@@ -319,4 +375,4 @@ class AdbProvider {
   }
 }
 
-module.exports = { AdbProvider, findAdb, parseDevices, parseProps };
+module.exports = { AdbProvider, findAdb, parseDevices, parseProps, parseForegroundPackage };

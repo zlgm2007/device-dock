@@ -17,6 +17,12 @@
 | POST | `/api/devices/:id/action` | 执行控制动作（需租约） |
 | GET | `/api/audit` | 最近操作审计 |
 | GET | `/api/logs` | 服务端运行日志（支持增量游标） |
+| GET | `/api/network/ca.crt` | 下载本机抓包 CA 证书（HTTPS 解密用） |
+| GET | `/api/devices/:id/network` | 手机网络请求列表（支持 `after` 增量游标）与抓包状态 |
+| POST | `/api/devices/:id/network/start` | 开启抓包（需租约）：下发 adb reverse + 手机全局代理 |
+| POST | `/api/devices/:id/network/stop` | 停止抓包（需租约）：恢复手机原代理设置 |
+| POST | `/api/devices/:id/network/clear` | 清空该设备网络请求记录（需租约） |
+| GET | `/api/devices/:id/network/export?format=har\|json` | 导出抓包记录（HAR 1.2 / 原始 JSON） |
 
 静态资源：`GET /`（`index.html`）、`/app.js`、`/wall.js`、`/render.js`、`/style.css` 等由 `dock-web/` 直接提供（`Cache-Control: no-store`）。
 
@@ -57,6 +63,13 @@
     "ffmpeg": "/opt/homebrew/bin/ffmpeg",
     "fps": 30,
     "maxSessions": 3
+  },
+  "net": {
+    "enabled": true,
+    "devicePort": 8790,
+    "caReady": true,
+    "openssl": "/usr/bin/openssl",
+    "error": null
   },
   "providers": [
     { "name": "adb", "available": true, "lastError": null },
@@ -318,3 +331,90 @@ curl -s "$BASE/api/logs?after=100&limit=50"
 curl -s -X POST $BASE/api/devices/DEMO-0001/release \
   -H 'content-type: application/json' -d "{\"leaseId\":\"$LEASE\"}"
 ```
+
+## 10. 手机网络抓包
+
+> 原理与证书安装见 [网络抓包设计](./网络抓包设计.md)。开启/停止/清空都需要**当前设备的有效租约凭据**；释放设备、租约到期、设备离线、服务退出时自动停止并恢复手机代理。
+
+### POST /api/devices/:id/network/start
+
+请求体：
+
+```json
+{ "leaseId": "ls_xxx", "mode": "mitm", "bypass": ["example.com", "*.pinned.app"] }
+```
+
+- `mode`：`mitm`（默认，HTTPS 用本机 CA 解密，App 拒绝证书时自动直通）或 `tunnel`（仅记录域名/端口/流量）；本机缺少 openssl 时自动降级为 `tunnel`。
+- `bypass` 可省略：直通域名后缀列表（字符串数组或逗号分隔字符串），命中的域名不解密、直接隧道转发。
+
+响应（与 `GET /network` 中的 `capture` 结构一致）：
+
+```jsonc
+{
+  "active": true,
+  "mode": "mitm",
+  "requestedMode": "mitm",
+  "devicePort": 8790,
+  "hostPort": 49971,
+  "proxy": "127.0.0.1:8790",          // 写入手机 settings global http_proxy 的值
+  "startedAt": 1797500000000,
+  "foreground": "com.xingin.xhs",      // 最近采集到的前台 App 包名
+  "bypass": ["apm-native.xiaohongshu.com"], // 已直通域名（配置 + 运行期自动降级）
+  "ca": { "ready": true, "fingerprint": "A9:2E:…", "path": "/…/data/certs/ca.crt", "pushed": true, "error": null },
+  "note": null,
+  "lastReason": null,
+  "entryCount": 3
+}
+```
+
+- 正常启动时会把 CA 证书推送至手机 `/sdcard/Download/DeviceDock-CA.crt`（仍需在系统设置中手动安装），`ca.pushed` 表示推送成功。
+- 错误：`409` 未占用/凭据无效/设备离线；`502` adb reverse 或设置代理失败（已自动回滚）；`503` 功能被 `DOCK_NET=0` 关闭。
+
+### POST /api/devices/:id/network/stop
+
+请求体：`{ "leaseId": "ls_xxx" }`。停止代理并恢复手机原代理设置（原先无代理则写 `:0`）、移除 adb reverse。返回最新 `capture` 状态（`active:false`、`lastReason:"manual"`、`lastRestored:true`）。凭据与当前会话不符返回 `409`。
+
+### GET /api/devices/:id/network?after=<id>&limit=200
+
+```jsonc
+{
+  "entries": [
+    {
+      "id": 12, "ts": 1797500000123, "deviceId": "3a181451",
+      "kind": "https",                 // http | https | tunnel | ws
+      "method": "GET", "scheme": "https", "host": "api.example.com", "port": 443,
+      "path": "/v1/feed?page=1", "url": "https://api.example.com/v1/feed?page=1",
+      "status": 200, "statusText": "OK",
+      "durationMs": 234, "reqBytes": 0, "resBytes": 18234,
+      "contentType": "application/json; charset=utf-8",
+      "app": { "package": "com.example.app", "at": 1797500000100 }, // 请求发生时的前台 App（启发式）
+      "reqHeaders": {}, "resHeaders": { "content-type": "…" },
+      "reqPreview": null, "resPreview": "{\"items\":[…]",
+      "error": null, "note": null
+    }
+  ],
+  "cursor": 12,        // 下次增量轮询的 after
+  "epoch": 1,          // 清空后递增；变化表示列表被重置
+  "total": 12,
+  "capture": { /* 同上 */ },
+  "serverTime": 1797500001000
+}
+```
+
+- 不带 `after` 返回最近 `limit` 条（默认 200，上限受 `DOCK_NET_MAX_ENTRIES` 限制）；带 `after` 只返回 `id > after` 的增量。
+- `kind=tunnel` 为未解密的 HTTPS 连接（仅域名/端口/上下行字节/耗时）；`error` 非空为 TLS 握手失败或转发失败记录，`note` 给出说明。
+- 正文预览：`reqPreview` 对文本/JSON/XML/表单类请求体截断到 `DOCK_NET_PREVIEW_BYTES`；`resPreview` 对文本/JSON/XML 等响应体做 gzip/deflate/br 解压后截断（二进制内容不保留）。
+
+### POST /api/devices/:id/network/clear
+
+请求体：`{ "leaseId": "ls_xxx" }`。清空该设备记录并返回 `{ ok: true, epoch, capture }`；前端通过 `epoch` 变化重置列表。
+
+### GET /api/devices/:id/network/export?format=har|json
+
+- `format=har`（默认）：标准 **HAR 1.2** JSON，`Content-Disposition: attachment; filename="device-dock-network-<id>.har"`，可直接导入 Chrome DevTools / Charles / Proxyman；自定义字段 `_app`、`_kind`、`_error`、`_note` 保留 App 与降级说明。
+- `format=json`：原始记录数组 + 导出时间。
+- 响应头 `X-Dock-Export-Count` 为导出条数。
+
+### GET /api/network/ca.crt
+
+下载本机 CA 证书（PEM，`application/x-x509-ca-cert`）；CA 未就绪返回 `503`。证书存放在 `DOCK_DATA_DIR/certs/`。

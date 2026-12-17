@@ -8,6 +8,7 @@
 - 实时画面默认走 `adb screenrecord`（设备硬件编码 H.264）→ 本机 `ffmpeg` 转 MJPEG → 浏览器 `<img>` 直显，默认目标 **30 FPS**（实测 27~30 FPS）；没有 ffmpeg 或流连续失败时自动退回截图轮询。
 - 多设备同屏：每台在线设备一个常驻面板、各自独立画面流与独立租约，**切换聚焦不会断开或重启画面流**。
 - 连接稳定性：离线抗抖动判定、流会话离线暂停与自动续接、前端退避重连、adb 看门狗自愈、页面内置「运行日志」。
+- 手机网络请求：占用设备后可一键开启抓包（系统全局代理 + `adb reverse` 经 USB 反连本机代理），在右侧「手机网络」标签（顶部独立 tab）查看 HTTP/HTTPS 请求、所属前台 App，支持筛选、展开详情与导出标准 HAR；HTTPS 可解密（需在手机安装 CA 证书），App 拒绝证书时自动直通不阻断网络；停止/释放/离线/退出自动恢复手机代理。
 - 方案来源：[`2026-12-17-调研与方案记录.md`](./2026-12-17-调研与方案记录.md)；当前阶段 P1 MVP（单租户、单宿主）。
 
 ---
@@ -64,7 +65,13 @@ npm test
 | `DOCK_STREAM_GRACE_MS` | `4000` | 设备短暂离线后保留流的宽限期（毫秒） |
 | `DOCK_STREAM_MAX_WAIT_MS` | `300000` | 离线等待恢复的最长时间（毫秒），超时关闭会话 |
 | `DOCK_ADB_WATCHDOG` | 开启 | `0` = 关闭 adb 看门狗 |
-| `DOCK_DATA_DIR` | `data` | 运行时数据目录（`state.json`、`audit.jsonl`） |
+| `DOCK_DATA_DIR` | `data` | 运行时数据目录（`state.json`、`audit.jsonl`、`certs/`） |
+| `DOCK_NET` | `1` | `0` = 关闭手机网络抓包功能 |
+| `DOCK_NET_DEVICE_PORT` | `8790` | 手机端代理端口（写入 `http_proxy=127.0.0.1:<port>`，由 adb reverse 反连本机随机端口） |
+| `DOCK_NET_MAX_ENTRIES` | `500` | 每台设备内存保留的请求条数 |
+| `DOCK_NET_PREVIEW_BYTES` | `4096` | 请求/响应正文预览截断字节数（`0` = 不保留正文） |
+| `DOCK_NET_APP_POLL_MS` | `1500` | 抓包期间采集前台 App 的间隔（毫秒） |
+| `DOCK_OPENSSL` | 自动查找 | openssl 路径（生成 HTTPS 解密用 CA / 叶子证书） |
 
 > 本机 adb 由 Homebrew 提供（`/opt/homebrew/bin/adb`，v37.0.3），无需在 `.env` 中指定；ffmpeg 使用 `/opt/homebrew/bin/ffmpeg`（7.1.1）。
 
@@ -99,6 +106,7 @@ npm test
 | 重置流水线 | 回到桌面 / 重启设备 / 清除指定包应用数据（`pm clear`） |
 | 操作审计 | 右下角实时显示最近操作（时间、动作、操作者、详情、耗时、成功/失败），并落盘 `data/audit.jsonl` |
 | 运行日志 | 右侧「运行日志」实时滚动服务端日志（启动、设备上下线、流暂停/续接、看门狗自愈、错误），按级别着色，无需查看后台终端 |
+| 手机网络 | 右侧顶部「手机网络」独立标签（与「设备控制」切换，不占用底部日志区）：占用设备后点「开始抓包」，查看手机 HTTP/HTTPS 请求、前台 App、耗时/流量，可筛选、点开看请求/响应头与正文预览、清空、导出 HAR |
 
 ### 3.3 多设备与连接稳定性
 
@@ -113,6 +121,19 @@ npm test
 `npm run demo` 会在真机之外挂载 `DEMO-0001`（面板带 `DEMO` 标签），可完整走一遍：
 
 > 申请占用 → 点「备忘录」→ 发送文字 → 点「返回」→ 点「计算器」→ 点 `7 + 8 =`（显示 15）→ 重置流水线：清应用数据 → 释放设备。
+
+### 3.6 手机网络请求抓包
+
+1. 占用目标设备（必须先持有租约，且设备在线）。
+2. 切到右侧顶部「手机网络」标签，选择模式：
+   - **HTTPS 解密**：用本机 CA 解密 HTTPS，能看到完整 URL / 状态码 / 响应正文；首次开启会自动把 CA 证书推到手机 `/sdcard/Download/DeviceDock-CA.crt`，需在手机「设置 → 安全/加密与凭据 → 安装证书 → CA 证书」手动安装一次（点面板里「下载 CA 证书」也可获取；MIUI 一般在「密码与安全 → 系统安全 → 加密与凭据 → 安装证书」）。
+   - **仅记录域名**：不解密 HTTPS，只记录域名/端口/流量与耗时，不需要装证书，最稳、不碰 App 证书校验。
+3. 点「开始抓包」：服务端启动本机代理、`adb reverse` 反连手机 `127.0.0.1:8790` 并写入手机全局 `http_proxy`；手机端 App 流量即出现在列表（按时间倒序，最新在上），每条显示方法、状态、域名/路径、耗时/流量、前台 App。
+4. 点任意一条展开请求头 / 响应头 / 正文预览；顶部可按关键字或状态码筛选；「导出 HAR」下载标准 HAR 1.2 文件（可导入 Chrome DevTools / Charles）；「清空」清空当前设备记录（仅内存，不落盘）。
+5. 停止方式：点「停止抓包」、释放设备、租约到期、设备离线或服务退出，都会自动恢复手机原代理并移除 adb reverse。
+6. 不信任用户 CA 或做了证书固定的 App（如小红书等）首次握手会记录一条「TLS 握手失败」，并**自动把该域名加入直通列表**（后续只记录域名与流量），保证 App 网络可用；直通域名显示在 CA 提示条里。
+
+> 抓包原理、限制与排障见 [doc/网络抓包设计.md](./doc/网络抓包设计.md)。手动兜底恢复手机代理：`adb shell settings put global http_proxy :0`。
 
 ### 3.5 用 curl 调 API
 
@@ -162,8 +183,14 @@ dock-control/                 控制面（Node.js，零依赖）
   stream-codec.js             JpegFramer 拆帧、ffmpeg 定位、PNG→JPEG 种子帧
   logbook.js                  内存环形日志 + console 包装
   actions.js                  动作校验 / keycode 映射 / shell 转义
-  adb-provider.js             adb 通道：发现、属性、截屏、输入、重启、无线连接、adb server 恢复
+  adb-provider.js             adb 通道：发现、属性、截屏、输入、重启、无线连接、adb server 恢复、抓包辅助
   adb-watchdog.js             adb 自愈看门狗
+  net-capture.js              抓包会话管理：adb reverse/全局代理下发与恢复、前台 App 采集、租约/离线自动停止
+  net-proxy.js                HTTP/HTTPS 抓包代理核心：明文转发、CONNECT 分发、MITM 解密与自动直通
+  net-proxy-tunnel.js         HTTPS 隧道与 WebSocket 透传
+  net-proxy-util.js           Host 解析、正文预览缓冲、压缩解码
+  net-store.js                每设备网络请求内存环形缓冲 + HAR 1.2 / JSON 导出
+  cert-authority.js           本机 CA 与按域名签发叶子证书（openssl）
   demo-provider.js / demo-device.js / demo-render.js / demo-shared.js   演示设备通道
   config.js                   .env 加载与配置
 dock-web/                     Web 控制台（原生 ESM，无构建）
@@ -171,8 +198,9 @@ dock-web/                     Web 控制台（原生 ESM，无构建）
   app.js                      状态、轮询、租约/动作、事件绑定
   wall.js                     多设备画面墙：常驻面板 + 流/轮询/重连
   render.js                   侧栏、顶部、设备信息、审计、日志渲染
+  network.js / network.css    手机网络请求面板：工具栏、CA 提示、筛选、列表与详情
 scripts/check-env.js          环境自检
-tests/                        smoke.mjs / stream.mjs / watchdog.mjs
+tests/                        smoke.mjs / stream.mjs / watchdog.mjs / network.mjs
 doc/                          技术文档（见下）
 data/                         运行时数据（state.json、audit.jsonl）
 ```
@@ -181,9 +209,9 @@ data/                         运行时数据（state.json、audit.jsonl）
 
 ## 6. 测试
 
-`npm test` 全部通过：`smoke.mjs` 17 项 + `stream.mjs` 3 项 + `watchdog.mjs` 2 个场景。测试不依赖真机（使用演示设备、假 adb 脚本与 mock），使用随机端口与临时数据目录，不影响正在运行的服务。
+`npm test` 全部通过：`smoke.mjs` 17 项 + `stream.mjs` 3 项 + `watchdog.mjs` 2 个场景 + `network.mjs` 14 项。测试不依赖真机（使用演示设备、假 adb 脚本与 mock），使用随机端口与临时数据目录，不影响正在运行的服务。
 
-覆盖点：健康检查、设备注册与属性、空闲看屏、租约互斥与释放、点击/滑动/按键/文字/计算器、重置清数据、非法参数、审计落盘、日志增量、JPEG 拆帧、MJPEG 管道与抽帧、流离线暂停与恢复续接、看门狗触发与退避。详见 [doc/测试与验收.md](./doc/测试与验收.md)。
+覆盖点：健康检查、设备注册与属性、空闲看屏、租约互斥与释放、点击/滑动/按键/文字/计算器、重置清数据、非法参数、审计落盘、日志增量、JPEG 拆帧、MJPEG 管道与抽帧、流离线暂停与恢复续接、看门狗触发与退避；网络抓包覆盖 CA/叶子证书生成、HTTP 转发、HTTPS MITM 解密、证书拒绝自动直通、隧道模式、环形缓冲与增量游标、HAR 1.2/JSON 导出、假 adb 端到端（下发 reverse/代理、前台 App 归属、释放自动恢复）。详见 [doc/测试与验收.md](./doc/测试与验收.md) 与 [doc/网络抓包设计.md](./doc/网络抓包设计.md)。
 
 ---
 
@@ -197,6 +225,7 @@ data/                         运行时数据（state.json、audit.jsonl）
 | [doc/部署运维与故障排查.md](./doc/部署运维与故障排查.md) | 环境要求、启动与配置、真机接入、USB 供电/速率、故障排查手册 |
 | [doc/测试与验收.md](./doc/测试与验收.md) | 测试套件、真机实测数据、验收指标对照、已知限制 |
 | [doc/开发指南.md](./doc/开发指南.md) | 工程约定、如何扩展 Provider / 动作 / API / 前端、调试方法、演进建议 |
+| [doc/网络抓包设计.md](./doc/网络抓包设计.md) | 手机网络抓包链路、MITM/隧道策略、CA 安装、自动恢复与限制、排障 |
 
 ---
 
@@ -207,6 +236,7 @@ data/                         运行时数据（state.json、audit.jsonl）
 - 输入走 `adb shell input`（每次约 100~200ms），非 minitouch；锁屏/息屏无法远程点亮。
 - MJPEG 每帧独立 JPEG，延迟约 200~400ms，未满足「操作延迟 <150ms」的严格指标；后续可换 scrcpy server + WebRTC / WebCodecs。
 - 未实现 APK 安装、设备别名 UI 编辑、Appium/自动化与流式模型接入。
+- **手机网络抓包依赖系统全局代理**：不走系统代理的流量（部分 SDK 直连、VPN 内流量、原始 TCP/UDP、HTTP/3 QUIC）抓不到；HTTPS 解密依赖手机安装并信任用户 CA，证书固定或忽略用户 CA 的 App 只能看到域名与流量（会自动直通，不阻断网络）；请求归属 App 为「请求发生时前台 App」启发式，后台并发请求可能归错；记录仅存内存（默认 500 条/设备），重启或清空即丢失，需留存请导出 HAR。
 - **画面质量高度依赖 USB 链路**：扩展坞/线材若协商到 USB 1.1（12 Mb/s），多路必卡；请确认 `Link Speed` 为 480 Mb/s 或 5 Gb/s 以上。
 
 后续路线：scrcpy/minitouch 降延迟 → 单设备共享编码广播 → 鉴权/多租户/配额 → SQLite 持久化与调度 → 自动化/模型接入。

@@ -53,6 +53,14 @@ const config = {
   streamMaxSessions: Math.max(1, num(process.env.DOCK_STREAM_MAX_SESSIONS, 3)),
   streamOfflineGraceMs: Math.max(0, num(process.env.DOCK_STREAM_GRACE_MS, 4000)),
   streamMaxWaitMs: Math.max(10000, num(process.env.DOCK_STREAM_MAX_WAIT_MS, 300000)),
+
+  // 手机网络抓包：系统全局代理 + 本机 HTTP/HTTPS 代理（adb reverse 反连，不依赖同一 Wi-Fi）
+  netEnabled: process.env.DOCK_NET !== '0',
+  netDevicePort: Math.min(65535, Math.max(1024, num(process.env.DOCK_NET_DEVICE_PORT, 8790))),
+  netMaxEntries: Math.max(50, Math.min(2000, num(process.env.DOCK_NET_MAX_ENTRIES, 500))),
+  netPreviewBytes: Math.max(0, Math.min(65536, num(process.env.DOCK_NET_PREVIEW_BYTES, 4096))),
+  netAppPollMs: Math.max(500, num(process.env.DOCK_NET_APP_POLL_MS, 1500)),
+  opensslPath: process.env.DOCK_OPENSSL || '',
 };
 
 module.exports = config;

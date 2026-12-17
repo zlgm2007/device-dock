@@ -8,6 +8,7 @@ const { execFileSync } = require('node:child_process');
 const config = require('../dock-control/config');
 const { AdbProvider, findAdb } = require('../dock-control/adb-provider');
 const { findFfmpeg } = require('../dock-control/stream');
+const { findOpenssl } = require('../dock-control/cert-authority');
 
 function adbShell(adbPath, serial, script) {
   try {
@@ -53,6 +54,9 @@ async function main() {
   const ffmpeg = findFfmpeg(config.ffmpegPath);
   console.log(`ffmpeg     : ${ffmpeg || '未找到（实时画面将退回截图轮询，较慢）'}`);
   console.log(`实时画面   : ${config.streamEnabled && ffmpeg ? `可用（MJPEG ${config.streamFps}fps · ${config.streamWidth}px 宽）` : '不可用'}`);
+  const openssl = findOpenssl(config.opensslPath);
+  console.log(`openssl    : ${openssl || '未找到（手机网络抓包仅能记录域名，HTTPS 解密不可用）'}`);
+  console.log(`网络抓包   : ${config.netEnabled ? (openssl ? `可用（手机代理 127.0.0.1:${config.netDevicePort}）` : '仅记录域名') : '已关闭 (DOCK_NET=0)'}`);
 
   console.log('──────────────────────────────');
   let list = [];

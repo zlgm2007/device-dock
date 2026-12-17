@@ -1,4 +1,5 @@
 import { renderAll, renderHealth, renderAudit, renderLogs, canControlDevice, fmtTime } from './render.js';
+import { renderNetwork } from './network.js';
 import { DeviceWall } from './wall.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,6 +15,18 @@ const state = {
   audit: [],
   logs: [],
   logCursor: 0,
+  // 手机网络请求面板状态（当前聚焦设备的增量列表 + 抓包会话状态）
+  net: {
+    deviceId: null,
+    entries: [],
+    cursor: 0,
+    epoch: null,
+    capture: null,
+    expandedId: null,
+    filter: '',
+    statusFilter: 'all',
+    loading: false,
+  },
   holder: (() => {
     let h = localStorage.getItem('dock-holder');
     if (!h) {
@@ -60,13 +73,29 @@ function toast(message, kind = '', ms = 2600) {
   setTimeout(() => el.remove(), ms);
 }
 
+function resetNetForDevice(id = state.selectedId) {
+  state.net.deviceId = id;
+  state.net.entries = [];
+  state.net.cursor = 0;
+  state.net.epoch = null;
+  state.net.capture = null;
+  state.net.expandedId = null;
+}
+
+function renderUi() {
+  renderAll(state);
+  renderNetwork(state);
+}
+
 // ---------- selection & lease ----------
 // 切换聚焦设备只更新高亮与右侧面板，不触碰任何画面流 → 在线设备流保持不断。
 function selectDevice(id) {
   if (!id || !deviceOf(id) || state.selectedId === id) return;
   state.selectedId = id;
-  renderAll(state);
+  if (state.net.deviceId !== id) resetNetForDevice(id);
+  renderUi();
   wall.sync();
+  refreshNetwork(true);
 }
 
 async function toggleLease(id) {
@@ -88,6 +117,102 @@ async function toggleLease(id) {
   }
   await refreshDevices();
   refreshAudit();
+  refreshNetwork(true);
+}
+
+async function refreshNetwork(force = false) {
+  const id = state.selectedId;
+  if (!id) return;
+  if (state.net.deviceId !== id) resetNetForDevice(id);
+  const net = state.net;
+  if (net.loading) return;
+  net.loading = true;
+  try {
+    const useAfter = net.epoch != null && !force;
+    const qs = useAfter ? `?after=${encodeURIComponent(net.cursor)}&limit=300` : '?limit=300';
+    const data = await api('GET', `/api/devices/${encodeURIComponent(id)}/network${qs}`);
+    if (state.selectedId !== id) return;
+    const epochChanged = net.epoch !== data.epoch;
+    if (!useAfter || epochChanged) {
+      net.entries = data.entries || [];
+    } else {
+      const known = new Set(net.entries.map((e) => e.id));
+      const fresh = (data.entries || []).filter((e) => !known.has(e.id));
+      net.entries = net.entries.concat(fresh).slice(-300);
+    }
+    net.cursor = data.cursor;
+    net.epoch = data.epoch;
+    net.capture = data.capture;
+    if (net.expandedId != null && !net.entries.some((e) => e.id === net.expandedId)) net.expandedId = null;
+    renderNetwork(state);
+  } catch {
+    /* 保持上次列表，等待下一轮 */
+  } finally {
+    net.loading = false;
+  }
+}
+
+async function netToggle() {
+  const dev = selectedDev();
+  if (!dev || !state.net.deviceId) return;
+  const leaseId = state.leases.get(dev.id);
+  if (!leaseId || !canControlDevice(state, dev)) {
+    toast('请先占用并保持设备在线，再开启抓包', 'error');
+    return;
+  }
+  const active = Boolean(state.net.capture && state.net.capture.active);
+  const btn = $('net-toggle');
+  btn.disabled = true;
+  try {
+    if (active) {
+      await api('POST', `/api/devices/${encodeURIComponent(dev.id)}/network/stop`, { leaseId });
+      toast(`已停止抓包 · ${dev.label}`);
+    } else {
+      const mode = $('net-mode').value === 'tunnel' ? 'tunnel' : 'mitm';
+      const res = await api('POST', `/api/devices/${encodeURIComponent(dev.id)}/network/start`, { leaseId, mode });
+      const modeText = res.mode === 'mitm' ? 'HTTPS 解密' : '仅记录域名';
+      toast(`已开始抓包 · ${modeText}${res.note ? ` · ${res.note}` : ''}`, 'ok', 3400);
+    }
+    await refreshNetwork(true);
+    refreshLogs();
+    refreshAudit();
+  } catch (err) {
+    toast(err.message, 'error');
+    await refreshNetwork(true);
+  }
+}
+
+async function netClear() {
+  const dev = selectedDev();
+  if (!dev) return;
+  const leaseId = state.leases.get(dev.id);
+  if (!leaseId || !canControlDevice(state, dev)) {
+    toast('需占用设备才能清空网络请求记录', 'error');
+    return;
+  }
+  try {
+    await api('POST', `/api/devices/${encodeURIComponent(dev.id)}/network/clear`, { leaseId });
+    state.net.entries = [];
+    state.net.cursor = 0;
+    state.net.epoch = null;
+    state.net.expandedId = null;
+    await refreshNetwork(true);
+    toast('已清空网络请求记录');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function netExport() {
+  const dev = selectedDev();
+  if (!dev) return;
+  const a = document.createElement('a');
+  a.href = `/api/devices/${encodeURIComponent(dev.id)}/network/export?format=har`;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast('正在导出 HAR 文件…', 'ok', 1800);
 }
 
 async function sendAction(deviceId, action, label) {
@@ -146,7 +271,8 @@ async function refreshDevices() {
     if (!state.selectedId || !deviceOf(state.selectedId)) {
       state.selectedId = state.devices.length ? state.devices[0].id : null;
     }
-    renderAll(state);
+    if (state.net.deviceId !== state.selectedId) resetNetForDevice();
+    renderUi();
     wall.sync();
   } catch {
     /* keep last known state */
@@ -236,13 +362,49 @@ function bindEvents() {
     if (!popover.hidden) popover.hidden = true;
   });
 
-  // 右侧底部标签页切换
+  // 右侧顶层 tab 切换：设备控制 / 手机网络（抓包面板独立，不影响底部运行日志）
+  document.querySelector('.insp-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-insp]');
+    if (!btn) return;
+    const target = btn.dataset.insp;
+    document.querySelectorAll('.insp-tab').forEach((b) => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.insp-pane').forEach((p) => p.classList.toggle('active', p.dataset.inspPane === target));
+    if (target === 'network') refreshNetwork(state.net.deviceId !== state.selectedId);
+  });
+
+  // 右侧底部标签页切换（设备信息 / 操作审计 / 运行日志）
   document.querySelector('.tab-bar').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-tab]');
     if (!btn) return;
     const target = btn.dataset.tab;
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === target));
+    // 切到运行日志时定位到最新一条（隐藏期间不产生滚动，这里补一次；之后上翻查看旧日志不受新日志影响）
+    if (target === 'logs') {
+      const list = $('log-list');
+      if (list) list.scrollTop = list.scrollHeight;
+    }
+  });
+
+  // 手机网络请求面板
+  $('net-toggle').addEventListener('click', netToggle);
+  $('net-clear').addEventListener('click', netClear);
+  $('net-export').addEventListener('click', netExport);
+  $('net-mode').addEventListener('change', () => renderNetwork(state));
+  $('net-filter').addEventListener('input', (e) => {
+    state.net.filter = e.target.value.trim();
+    renderNetwork(state);
+  });
+  $('net-status-filter').addEventListener('change', (e) => {
+    state.net.statusFilter = e.target.value;
+    renderNetwork(state);
+  });
+  $('net-list').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-net-id]');
+    if (!item) return;
+    const id = Number(item.dataset.netId);
+    state.net.expandedId = state.net.expandedId === id ? null : id;
+    renderNetwork(state);
   });
 
   document.querySelectorAll('.keybtn[data-key]').forEach((btn) => {
@@ -321,14 +483,16 @@ async function init() {
     toast,
   });
   bindEvents();
-  renderAll(state);
+  renderUi();
   await refreshHealth();
   await refreshDevices();
   await refreshAudit();
   await refreshLogs();
+  await refreshNetwork(true);
   setInterval(refreshDevices, 2000);
   setInterval(refreshAudit, 2500);
   setInterval(refreshLogs, 1500);
+  setInterval(refreshNetwork, 1200);
   setInterval(refreshHealth, 5000);
 }
 

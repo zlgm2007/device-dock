@@ -230,6 +230,7 @@ export function renderLogs(state) {
     return;
   }
   const stick = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const prevTop = list.scrollTop;
   list.innerHTML = state.logs
     .slice(-160)
     .map((e) => {
@@ -239,7 +240,9 @@ export function renderLogs(state) {
       return `<div class="log-item log-${level}"><span class="log-time">${time}</span><span class="log-scope">${esc(e.scope)}</span><span class="log-msg">${esc(e.message)}</span></div>`;
     })
     .join('');
+  // 新日志到达时：在底部则自动跟随最新一条；已往上翻看旧日志则保持原位置，不被拉回顶部。
   if (stick) list.scrollTop = list.scrollHeight;
+  else list.scrollTop = prevTop;
 }
 
 export function renderAll(state) {

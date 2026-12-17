@@ -47,6 +47,18 @@ class DemoProvider {
     const detail = await this.device.action(action);
     return { detail, durationMs: Date.now() - started };
   }
+
+  // 演示设备没有真实网络：抓包相关调用为空操作，保证控制面流程与真机一致。
+  async reverseAdd() {}
+  async reverseRemove() {}
+  async getGlobalProxy() {
+    return null;
+  }
+  async setGlobalProxy() {}
+  async push() {}
+  async foregroundPackage() {
+    return 'com.devicedock.demo';
+  }
 }
 
 module.exports = { DemoProvider };

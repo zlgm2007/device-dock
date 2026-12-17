@@ -11,6 +11,7 @@ const { DevicePool } = require('./pool');
 const { createApi, sendJson } = require('./api');
 const { StreamHub } = require('./stream');
 const { startAdbWatchdog } = require('./adb-watchdog');
+const { NetCapture } = require('./net-capture');
 const { LogBook, createLogger } = require('./logbook');
 
 const MIME = {
@@ -87,8 +88,20 @@ async function main() {
   const logbook = new LogBook();
   const logger = createLogger({ logbook });
   const { providers, pool } = await buildContext({ logger });
+  const capture = new NetCapture({ pool, config, logger });
+  await capture.ready();
+  if (capture.enabled) {
+    logger.log(
+      `[dock] 手机网络抓包: ${
+        capture.ca.ready
+          ? `HTTPS 解密可用（手机代理 127.0.0.1:${config.netDevicePort}）`
+          : `仅记录域名（${capture.ca.error || 'CA 未就绪'}）`
+      }`,
+    );
+  }
   await pool.refresh();
   pool.start();
+  await capture.recoverStaleProxy();
   const watchdog = startAdbWatchdog({
     providers,
     pool,
@@ -99,7 +112,7 @@ async function main() {
     },
   });
   const hub = new StreamHub({ pool, config, logger });
-  const handleApi = createApi({ pool, providers, config, hub, logbook });
+  const handleApi = createApi({ pool, providers, config, hub, logbook, capture });
 
   const server = http.createServer((req, res) => {
     let url;
@@ -132,13 +145,20 @@ async function main() {
     logger.log(`[dock] 数据目录: ${config.dataDir}`);
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logger.log('[dock] 正在退出…');
     watchdog?.stop();
     hub.stopAll();
     pool.stop();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1500).unref();
+    Promise.resolve(capture.stopAll())
+      .catch(() => {})
+      .finally(() => {
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 2000).unref();
+      });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

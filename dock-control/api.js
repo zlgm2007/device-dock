@@ -45,8 +45,13 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-function createApi({ pool, providers, config, hub, logbook }) {
+function createApi({ pool, providers, config, hub, logbook, capture }) {
   const startedAt = Date.now();
+
+  function requireCapture() {
+    if (!capture || !capture.enabled) throw new HttpError(503, '网络抓包功能已关闭（DOCK_NET=0）');
+    return capture;
+  }
 
   async function health() {
     const adb = providers.find((p) => p.name === 'adb');
@@ -68,6 +73,15 @@ function createApi({ pool, providers, config, hub, logbook }) {
         fps: config.streamFps,
         maxSessions: config.streamMaxSessions,
       },
+      net: capture
+        ? {
+            enabled: capture.enabled,
+            devicePort: capture.devicePort,
+            caReady: Boolean(capture.ca.ready),
+            openssl: capture.ca.openssl || null,
+            error: capture.ca.error || null,
+          }
+        : { enabled: false, devicePort: null, caReady: false, openssl: null, error: '未初始化' },
       providers: providers.map((p) => ({ name: p.name, available: p.name !== 'adb' || Boolean(p.available), lastError: p.lastError || null })),
       lastRefreshAt: pool.lastRefreshAt,
     };
@@ -152,6 +166,7 @@ function createApi({ pool, providers, config, hub, logbook }) {
       handle: async ({ req, params }) => {
         const body = await readJson(req);
         const result = pool.release(params[0], { leaseId: body.leaseId, holder: body.holder });
+        if (result.released && capture) await capture.stopForRelease(params[0]);
         return { status: 200, body: { ...result, device: pool.getDevice(params[0]) } };
       },
     },
@@ -184,6 +199,87 @@ function createApi({ pool, providers, config, hub, logbook }) {
         const limit = url.searchParams.get('limit');
         const entries = logbook ? logbook.list({ afterId: after, limit: limit || 200 }) : [];
         return { status: 200, body: { entries, now: Date.now() } };
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/network\/ca\.crt$/,
+      handle: async ({ res }) => {
+        const net = requireCapture();
+        if (!net.ca.ready || !net.ca.caCertPath) {
+          throw new HttpError(503, `CA 证书未就绪：${net.ca.error || '本机缺少 openssl'}`);
+        }
+        const pem = require('node:fs').readFileSync(net.ca.caCertPath);
+        res.writeHead(200, {
+          'Content-Type': 'application/x-x509-ca-cert',
+          'Content-Disposition': 'attachment; filename="DeviceDock-CA.crt"',
+          'Cache-Control': 'no-store',
+          'Content-Length': pem.length,
+        });
+        res.end(pem);
+        return null;
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/devices\/([^/]+)\/network$/,
+      handle: async ({ url, params }) => {
+        const net = requireCapture();
+        const after = url.searchParams.get('after');
+        const limit = url.searchParams.get('limit');
+        return { status: 200, body: net.list(params[0], { afterId: after, limit: limit || 200 }) };
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/devices\/([^/]+)\/network\/start$/,
+      handle: async ({ req, params }) => {
+        const net = requireCapture();
+        const body = await readJson(req);
+        const leaseId = body.leaseId || req.headers['x-dock-lease'];
+        return {
+          status: 200,
+          body: await net.start(params[0], { leaseId, mode: body.mode, bypass: body.bypass }),
+        };
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/devices\/([^/]+)\/network\/stop$/,
+      handle: async ({ req, params }) => {
+        const net = requireCapture();
+        const body = await readJson(req);
+        const leaseId = body.leaseId || req.headers['x-dock-lease'];
+        return { status: 200, body: await net.stop(params[0], { leaseId, reason: 'manual' }) };
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/devices\/([^/]+)\/network\/clear$/,
+      handle: async ({ req, params }) => {
+        const net = requireCapture();
+        const body = await readJson(req);
+        const leaseId = body.leaseId || req.headers['x-dock-lease'];
+        return { status: 200, body: net.clear(params[0], { leaseId }) };
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/devices\/([^/]+)\/network\/export$/,
+      handle: async ({ res, url, params }) => {
+        const net = requireCapture();
+        const format = url.searchParams.get('format') === 'json' ? 'json' : 'har';
+        const data = net.exportData(params[0], format);
+        const body = Buffer.from(data.body, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': data.contentType,
+          'Content-Disposition': `attachment; filename="${data.filename}"`,
+          'Cache-Control': 'no-store',
+          'Content-Length': body.length,
+          'X-Dock-Export-Count': String(data.count),
+        });
+        res.end(body);
+        return null;
       },
     },
   ];

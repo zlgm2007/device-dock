@@ -277,3 +277,79 @@
 {"id":"ev_33deb017eb","ts":1797500073632,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (605, 1011) → (576, 1813) 277ms","durationMs":348}
 {"id":"ev_13a50b4164","ts":1797500074474,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (587, 784) → (583, 1427) 194ms","durationMs":266}
 {"id":"ev_0e49770cc9","ts":1797500076253,"action":"lease.released","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"主动释放","durationMs":null}
+{"id":"ev_262a5a4f6c","ts":1797501896956,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_e115635dfe","ts":1797502235223,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_e17c349a48","ts":1797502248696,"action":"adb.recovered","deviceId":null,"actor":"system","ok":true,"detail":"adb 列表为空，自动重启 adb 服务（第 1 次）","durationMs":null}
+{"id":"ev_274153d32f","ts":1797502248697,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_047cc8dc37","ts":1797504365758,"action":"device.registered","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"通道 adb · M2012K10C","durationMs":null}
+{"id":"ev_365ea6b977","ts":1797504508882,"action":"lease.acquired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租期 600s","durationMs":null}
+{"id":"ev_70cc757eb1","ts":1797504510230,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (839, 655) → (808, 1256) 277ms","durationMs":392}
+{"id":"ev_1bce157359","ts":1797504511477,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (733, 857) → (803, 1559) 300ms","durationMs":403}
+{"id":"ev_549f21709f","ts":1797504514139,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (688, 1696) → (721, 985) 436ms","durationMs":535}
+{"id":"ev_f70cd3e078","ts":1797504515852,"action":"control.tap","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"点击 (788, 1191)","durationMs":98}
+{"id":"ev_876bb37966","ts":1797504518322,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (638, 1791) → (685, 536) 232ms","durationMs":340}
+{"id":"ev_fd204f6d69","ts":1797505110117,"action":"lease.expired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租约到期自动回收","durationMs":null}
+{"id":"ev_a5b38c6c1f","ts":1797506462452,"action":"device.registered","deviceId":"3a181451","actor":"system","ok":true,"detail":"通道 adb · 24117RK2CC","durationMs":null}
+{"id":"ev_1f42c23fc8","ts":1797506565102,"action":"lease.acquired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租期 600s","durationMs":null}
+{"id":"ev_26b9057de8","ts":1797506619610,"action":"lease.released","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"主动释放","durationMs":null}
+{"id":"ev_e7974f8ef1","ts":1797506637321,"action":"device.registered","deviceId":"3a181451","actor":"system","ok":true,"detail":"通道 adb · 24117RK2CC","durationMs":null}
+{"id":"ev_cff285d791","ts":1797506637531,"action":"device.registered","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"通道 adb · M2012K10C","durationMs":null}
+{"id":"ev_cb2e628017","ts":1797506717955,"action":"lease.acquired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租期 600s","durationMs":null}
+{"id":"ev_9565cc45e1","ts":1797506719442,"action":"net.capture.start","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"HTTPS 解密 · 手机代理 127.0.0.1:8790","durationMs":null}
+{"id":"ev_37d80297e3","ts":1797506773843,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_0c1f674f6c","ts":1797506773843,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_24c98f7db4","ts":1797506774514,"action":"net.capture.stop","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":false,"detail":"设备离线 · 恢复手机代理失败","durationMs":null}
+{"id":"ev_f1a279f3da","ts":1797506788059,"action":"adb.recovered","deviceId":null,"actor":"system","ok":true,"detail":"adb 列表为空，自动重启 adb 服务（第 1 次）","durationMs":null}
+{"id":"ev_7776ee6a3b","ts":1797506818054,"action":"adb.recovered","deviceId":null,"actor":"system","ok":true,"detail":"adb 列表为空，自动重启 adb 服务（第 2 次）","durationMs":null}
+{"id":"ev_6d334d0c97","ts":1797506889890,"action":"device.registered","deviceId":"3a181451","actor":"system","ok":true,"detail":"通道 adb · 24117RK2CC","durationMs":null}
+{"id":"ev_0b93b94452","ts":1797506890108,"action":"device.registered","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"通道 adb · M2012K10C","durationMs":null}
+{"id":"ev_cc428d67fb","ts":1797506909910,"action":"lease.acquired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租期 600s","durationMs":null}
+{"id":"ev_ab7de73b0f","ts":1797506913877,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_22afe57d40","ts":1797506915584,"action":"net.capture.start","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"HTTPS 解密 · 手机代理 127.0.0.1:8790","durationMs":null}
+{"id":"ev_a3cb167620","ts":1797506915875,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_953ae204f6","ts":1797507021928,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_31cf7d1550","ts":1797507034168,"action":"control.tap","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"点击 (242, 1741)","durationMs":120}
+{"id":"ev_a5e2b60f96","ts":1797507043936,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_5beb459200","ts":1797507111935,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_f6b7185305","ts":1797507116179,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_4ef6d5090c","ts":1797507135696,"action":"control.tap","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"点击 (261, 1419)","durationMs":94}
+{"id":"ev_ac5162f137","ts":1797507179977,"action":"control.tap","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"点击 (516, 1645)","durationMs":87}
+{"id":"ev_ecbcd02812","ts":1797507183053,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 多任务","durationMs":101}
+{"id":"ev_ea0e29e860","ts":1797507185976,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 音量-","durationMs":257}
+{"id":"ev_ebe2cbe244","ts":1797507186146,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 音量-","durationMs":255}
+{"id":"ev_f3f05e53d0","ts":1797507186356,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 音量-","durationMs":278}
+{"id":"ev_4c576b571c","ts":1797507187398,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 音量+","durationMs":276}
+{"id":"ev_a4324cc86b","ts":1797507187759,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 音量+","durationMs":253}
+{"id":"ev_516eb5895c","ts":1797507189369,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 返回","durationMs":100}
+{"id":"ev_ffb453993e","ts":1797507191392,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 电源","durationMs":115}
+{"id":"ev_614ba6152d","ts":1797507195020,"action":"control.key","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"按键 电源","durationMs":128}
+{"id":"ev_92ad170d81","ts":1797507227642,"action":"net.capture.clear","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"清空网络请求记录","durationMs":null}
+{"id":"ev_45072714ae","ts":1797507247781,"action":"net.capture.stop","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"手动停止 · 已恢复手机代理","durationMs":null}
+{"id":"ev_98169bb923","ts":1797507248949,"action":"net.capture.start","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"HTTPS 解密 · 手机代理 127.0.0.1:8790","durationMs":null}
+{"id":"ev_7d4f67f2b9","ts":1797507282690,"action":"net.capture.clear","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"清空网络请求记录","durationMs":null}
+{"id":"ev_521673d543","ts":1797507285154,"action":"net.capture.stop","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"手动停止 · 已恢复手机代理","durationMs":null}
+{"id":"ev_720ceb519a","ts":1797507290425,"action":"net.capture.start","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"HTTPS 解密 · 手机代理 127.0.0.1:8790","durationMs":null}
+{"id":"ev_cefb65a884","ts":1797507351428,"action":"net.capture.stop","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"手动停止 · 已恢复手机代理","durationMs":null}
+{"id":"ev_82f5f1d87a","ts":1797507353249,"action":"net.capture.start","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"HTTPS 解密 · 手机代理 127.0.0.1:8790","durationMs":null}
+{"id":"ev_6708e3435b","ts":1797507510041,"action":"lease.expired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租约到期自动回收","durationMs":null}
+{"id":"ev_b0cdc8ed1b","ts":1797507510455,"action":"net.capture.stop","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租约释放/到期 · 已恢复手机代理","durationMs":null}
+{"id":"ev_f97bbd9798","ts":1797507564154,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_e48aca788e","ts":1797507566271,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_dc5524305f","ts":1797507580075,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_6db7234c22","ts":1797507580075,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_8730315242","ts":1797507590095,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_179fc4b211","ts":1797507632105,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_8e36fdef3f","ts":1797507638204,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_f671368922","ts":1797507640330,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_f63d7f5234","ts":1797507674105,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_ed1ceb999d","ts":1797507676367,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_53d60193e3","ts":1797507698138,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_d3544ba348","ts":1797507704139,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_70a9efd5bc","ts":1797507712143,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_1ee03079b0","ts":1797507712144,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_94827eb88c","ts":1797507716148,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_6d66088fac","ts":1797507716148,"action":"device.state","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_0a9695336f","ts":1797507776171,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_58ba297dbc","ts":1797507780174,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_1142f9f8ca","ts":1797507796181,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_6ec83d88e9","ts":1797507798185,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
