@@ -353,3 +353,13 @@
 {"id":"ev_58ba297dbc","ts":1797507780174,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
 {"id":"ev_1142f9f8ca","ts":1797507796181,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
 {"id":"ev_6ec83d88e9","ts":1797507798185,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_e44ccad0ce","ts":1797507896292,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_afbcdd1c29","ts":1797507898201,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_7b6f04998c","ts":1797507942205,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_b3a6955165","ts":1797507944204,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_f461ed9c97","ts":1797507970211,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_465483b0b5","ts":1797507986221,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_f8cf3c7e5f","ts":1797507994216,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_413ca9d45e","ts":1797507996223,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}
+{"id":"ev_3e126a2c37","ts":1797508080249,"action":"device.state","deviceId":"3a181451","actor":"system","ok":false,"detail":"online → offline","durationMs":null}
+{"id":"ev_0d4da4ef2c","ts":1797508088259,"action":"device.state","deviceId":"3a181451","actor":"system","ok":true,"detail":"offline → online","durationMs":null}

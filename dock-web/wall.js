@@ -301,6 +301,9 @@ export class DeviceWall {
       const away = slot.offlineSince ? Date.now() - slot.offlineSince : 0;
       slot.offlineSince = 0;
       if (slot.needReconnect || !slot.streaming || away > OFFLINE_FORCE_RECONNECT_MS) this.forceReconnect(slot);
+      // 短时掉线时原实时流连接仍在服务端等待并已自动续流，img 不会再次触发 onload，
+      // 这里必须主动撤掉离线遮罩，否则画面已恢复却一直显示「设备离线」黑屏。
+      else this.setPlaceholder(slot, null);
     }
     if (!dev.online && wasOnline === true) slot.offlineSince = Date.now();
 
