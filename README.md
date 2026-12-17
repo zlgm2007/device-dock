@@ -66,7 +66,7 @@ npm test
 | `DOCK_ADB_WATCHDOG` | 开启 | `0` = 关闭 adb 看门狗 |
 | `DOCK_DATA_DIR` | `data` | 运行时数据目录（`state.json`、`audit.jsonl`） |
 
-> 本机 `.env` 已配置 adb 路径（`/Users/zhouliang/Desktop/work/git3/spiderMT/out/tools/platform-tools/adb`，v37.0.3），ffmpeg 自动使用 `/opt/homebrew/bin/ffmpeg`（7.1.1）。
+> 本机 adb 由 Homebrew 提供（`/opt/homebrew/bin/adb`，v37.0.3），无需在 `.env` 中指定；ffmpeg 使用 `/opt/homebrew/bin/ffmpeg`（7.1.1）。
 
 ---
 

@@ -1,4 +1,4 @@
-// Pure-ish view layer: reads the shared state object and updates the DOM.
+// View layer: reads the shared state object and updates the DOM.
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,100 +40,82 @@ export function canControl(state) {
 
 export function renderHealth(h) {
   const el = $('adb-status');
+  if (!el) return;
   if (h.adb.available) {
-    el.innerHTML = `<span class="dot dot-online"></span><span>adb 就绪 · ${esc(h.adb.version || '')}</span>`;
+    el.innerHTML = `<span class="dot dot-online"></span><span>adb ${esc(h.adb.version || '就绪')}</span>`;
     el.title = h.adb.path || '';
   } else {
-    el.innerHTML = `<span class="dot dot-warn"></span><span>adb 未就绪 · ${esc(h.adb.error || '')}</span>`;
-    el.title = '可设置 DOCK_ADB 指向 adb 可执行文件';
+    el.innerHTML = `<span class="dot dot-warn"></span><span>adb 未就绪</span>`;
+    el.title = h.adb.error || '可设置 DOCK_ADB 指向 adb 可执行文件';
   }
 }
 
-export function renderDevices(state) {
-  const list = $('device-list');
-  $('device-count').textContent = String(state.devices.length);
-  if (!state.devices.length) {
-    list.innerHTML =
-      '<div class="side-empty">暂无设备<br/>用 USB 连接 Android 手机并开启「USB 调试」<br/>或使用演示模式（DOCK_DEMO=1）</div>';
-    return;
+export function renderTelemetry(state) {
+  const online = state.devices.filter((d) => d.online).length;
+  const total = state.devices.length;
+  const mine = state.devices.filter((d) => d.lease && d.lease.holder === state.holder && state.leases.get(d.id)).length;
+
+  const onlineCount = $('pool-online-count');
+  const mineCount = $('pool-mine-count');
+  const onlinePill = $('pool-online-pill');
+  if (onlineCount) onlineCount.textContent = `${online}/${total}`;
+  if (mineCount) mineCount.textContent = String(mine);
+  if (onlinePill) {
+    const dot = onlinePill.querySelector('.dot');
+    if (dot) dot.className = `dot ${online > 0 ? 'dot-online' : 'dot-muted'}`;
   }
-  list.innerHTML = state.devices
-    .map((dev) => {
-      const selected = dev.id === state.selectedId;
-      const dot = dev.online ? 'dot-online' : dev.state === 'unauthorized' ? 'dot-warn' : 'dot-offline';
-      const leaseTag = dev.lease
-        ? `<span class="tag tag-leased">${dev.lease.holder === state.holder ? '我占用' : '占用中'}</span>`
-        : '<span class="tag tag-free">空闲</span>';
-      const meta =
-        dev.online && dev.props
-          ? `Android ${esc(dev.props.androidVersion)} · ${dev.props.width}×${dev.props.height}`
-          : stateLabel(dev);
-      const battery =
-        dev.props && dev.props.battery && dev.props.battery.level != null
-          ? `${dev.props.battery.charging ? '⚡' : ''}${dev.props.battery.level}%`
-          : '--';
-      return `
-        <button class="device-item ${selected ? 'selected' : ''} ${dev.online ? '' : 'offline'}" data-id="${esc(dev.id)}">
-          <div class="device-row">
-            <span class="dot ${dot}"></span>
-            <span class="device-name">${esc(dev.label)}</span>
-            ${leaseTag}
-          </div>
-          <div class="device-row">
-            <span class="device-serial">${esc(dev.id)}</span>
-            ${dev.provider === 'demo' ? '<span class="tag tag-demo">DEMO</span>' : ''}
-          </div>
-          <div class="device-meta"><span>${meta}</span><span>${battery}</span></div>
-        </button>`;
-    })
-    .join('');
 }
 
 export function renderHeader(state) {
   const dev = currentOf(state);
   const title = $('device-title');
   const sub = $('device-subtitle');
+  const dot = $('focus-dot');
   const pill = $('lease-pill');
   const btn = $('lease-btn');
   const demoBadge = $('demo-badge');
 
-  const online = state.devices.filter((d) => d.online).length;
   if (!dev) {
+    if (dot) dot.className = 'dot dot-muted';
     title.textContent = state.devices.length ? '选择一台设备' : '等待设备接入';
     sub.textContent = state.devices.length
-      ? `在线 ${online}/${state.devices.length} · 点击左侧设备或画面面板聚焦`
-      : '用 USB 连接 Android 手机并开启「USB 调试」，或使用演示模式';
+      ? '点击左侧平铺手机即可聚焦与远程控制'
+      : '用 USB 连接 Android 手机或使用演示模式';
     pill.className = 'pill pill-muted';
     pill.textContent = '未占用';
     btn.textContent = '申请占用';
     btn.disabled = true;
-    btn.className = 'btn btn-primary';
+    btn.className = 'btn btn-primary btn-sm';
     demoBadge.hidden = true;
     return;
   }
 
+  if (dot) {
+    dot.className = `dot ${dev.online ? 'dot-online' : dev.state === 'unauthorized' ? 'dot-warn' : 'dot-offline'}`;
+  }
   title.textContent = dev.label;
-  sub.textContent = `${dev.serial} · ${dev.provider === 'demo' ? '演示模拟通道' : 'adb 真机通道'} · ${stateLabel(dev)} · 在线 ${online}/${state.devices.length}`;
+  const resText = dev.online && dev.props && dev.props.width ? ` · ${dev.props.width}×${dev.props.height}` : '';
+  sub.textContent = `${dev.serial} · ${stateLabel(dev)}${resText}`;
   demoBadge.hidden = dev.provider !== 'demo';
 
   const leasedByMe = dev.lease && dev.lease.holder === state.holder && state.leases.get(dev.id);
   if (leasedByMe) {
-    pill.className = 'pill pill-leased';
-    pill.textContent = `已占用 · 至 ${fmtTime(dev.lease.expiresAt)}`;
+    pill.className = 'pill pill-mine';
+    pill.textContent = `我已占用 · 至 ${fmtTime(dev.lease.expiresAt)}`;
     btn.textContent = '释放设备';
-    btn.className = 'btn btn-ghost';
+    btn.className = 'btn btn-ghost btn-sm';
     btn.disabled = false;
   } else if (dev.lease) {
     pill.className = 'pill pill-leased';
     pill.textContent = `被 ${dev.lease.holder} 占用`;
     btn.textContent = '申请占用';
-    btn.className = 'btn btn-primary';
+    btn.className = 'btn btn-primary btn-sm';
     btn.disabled = true;
   } else {
     pill.className = 'pill pill-free';
-    pill.textContent = '空闲';
+    pill.textContent = '空闲可占用';
     btn.textContent = '申请占用';
-    btn.className = 'btn btn-primary';
+    btn.className = 'btn btn-primary btn-sm';
     btn.disabled = !dev.online;
   }
 }
@@ -172,7 +154,12 @@ export function renderInfo(state) {
   } else {
     row('状态', '设备离线，等待重新发现');
   }
-  row('画面通道', dev.streamSupported ? `实时流 MJPEG · ${dev.metrics.streamFps ?? 0} FPS · ${dev.metrics.streamKb || '--'} KB/帧` : '截图轮询（screencap PNG）');
+  row(
+    '画面通道',
+    dev.streamSupported
+      ? `实时流 MJPEG · ${dev.metrics.streamFps ?? 0} FPS · ${dev.metrics.streamKb || '--'} KB/帧`
+      : '截图轮询（screencap PNG）',
+  );
   row('最近截屏', `${dev.metrics.screenshotMs ?? '--'} ms · 共 ${dev.metrics.screenshots} 帧`, true);
   row('最近操作', `${dev.metrics.actionMs ?? '--'} ms · 共 ${dev.metrics.actions} 次`, true);
   row('最近心跳', fmtTime(dev.lastSeenAt), true);
@@ -182,6 +169,11 @@ export function renderInfo(state) {
 
 export function renderAudit(state) {
   const list = $('audit-list');
+  const badge = $('audit-badge');
+  if (badge) {
+    badge.hidden = !state.audit.length;
+    badge.textContent = String(state.audit.length > 99 ? '99+' : state.audit.length);
+  }
   if (!state.audit.length) {
     list.innerHTML = '<div class="audit-empty">暂无操作记录</div>';
     return;
@@ -218,15 +210,20 @@ export function syncControls(state) {
   let hint = '选择设备后可操作';
   if (dev) {
     if (!dev.online) hint = dev.state === 'unauthorized' ? '请先在手机上授权 USB 调试' : '设备离线，无法操作';
-    else if (!dev.lease) hint = '先点击面板或右上角「申请占用」';
+    else if (!dev.lease) hint = '先点击「申请占用」即可操作';
     else if (!ok) hint = `被 ${dev.lease.holder} 占用中`;
-    else hint = '已占用 · 单击/拖动画面即可操作';
+    else hint = '已占用 · 直接点击/拖动屏幕操作';
   }
   $('control-hint').textContent = hint;
 }
 
 export function renderLogs(state) {
   const list = $('log-list');
+  const badge = $('log-badge');
+  if (badge) {
+    const hasErr = (state.logs || []).some((e) => e.level === 'error');
+    badge.hidden = !hasErr;
+  }
   if (!list) return;
   if (!state.logs || !state.logs.length) {
     list.innerHTML = '<div class="log-empty">暂无运行日志</div>';
@@ -246,7 +243,7 @@ export function renderLogs(state) {
 }
 
 export function renderAll(state) {
-  renderDevices(state);
+  renderTelemetry(state);
   renderHeader(state);
   renderInfo(state);
   syncControls(state);

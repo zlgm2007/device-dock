@@ -265,3 +265,15 @@
 {"id":"ev_81e91fa739","ts":1797497667106,"action":"control.swipe","deviceId":"3a181451","actor":"anonymous","ok":true,"detail":"滑动 (540, 1700) → (540, 800) 250ms","durationMs":477}
 {"id":"ev_c4eb5822d6","ts":1797497668908,"action":"control.swipe","deviceId":"3a181451","actor":"anonymous","ok":true,"detail":"滑动 (540, 1700) → (540, 800) 250ms","durationMs":497}
 {"id":"ev_b9f238967c","ts":1797497669515,"action":"lease.released","deviceId":"3a181451","actor":"anonymous","ok":true,"detail":"主动释放","durationMs":null}
+{"id":"ev_5b17a4d775","ts":1797499149912,"action":"device.registered","deviceId":"3a181451","actor":"system","ok":true,"detail":"通道 adb · 24117RK2CC","durationMs":null}
+{"id":"ev_79f2222d93","ts":1797499150106,"action":"device.registered","deviceId":"vkhmeanvci85kbem","actor":"system","ok":true,"detail":"通道 adb · M2012K10C","durationMs":null}
+{"id":"ev_4831159443","ts":1797499880451,"action":"lease.acquired","deviceId":"3a181451","actor":"web-xeshy","ok":true,"detail":"租期 600s","durationMs":null}
+{"id":"ev_2b1815a660","ts":1797499881935,"action":"control.swipe","deviceId":"3a181451","actor":"web-xeshy","ok":true,"detail":"滑动 (527, 1185) → (0, 1327) 204ms","durationMs":322}
+{"id":"ev_86a5e0bace","ts":1797499882760,"action":"control.swipe","deviceId":"3a181451","actor":"web-xeshy","ok":true,"detail":"滑动 (435, 1344) → (662, 1322) 271ms","durationMs":358}
+{"id":"ev_84abb03c73","ts":1797499884019,"action":"control.swipe","deviceId":"3a181451","actor":"web-xeshy","ok":true,"detail":"滑动 (662, 1278) → (37, 1248) 185ms","durationMs":270}
+{"id":"ev_ad806d2f07","ts":1797499886291,"action":"control.swipe","deviceId":"3a181451","actor":"web-xeshy","ok":true,"detail":"滑动 (595, 1284) → (0, 1281) 148ms","durationMs":256}
+{"id":"ev_e0d30f487c","ts":1797499889179,"action":"lease.released","deviceId":"3a181451","actor":"web-xeshy","ok":true,"detail":"主动释放","durationMs":null}
+{"id":"ev_2aa80df58f","ts":1797500072504,"action":"lease.acquired","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"租期 600s","durationMs":null}
+{"id":"ev_33deb017eb","ts":1797500073632,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (605, 1011) → (576, 1813) 277ms","durationMs":348}
+{"id":"ev_13a50b4164","ts":1797500074474,"action":"control.swipe","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"滑动 (587, 784) → (583, 1427) 194ms","durationMs":266}
+{"id":"ev_0e49770cc9","ts":1797500076253,"action":"lease.released","deviceId":"vkhmeanvci85kbem","actor":"web-xeshy","ok":true,"detail":"主动释放","durationMs":null}

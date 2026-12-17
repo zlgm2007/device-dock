@@ -6,6 +6,8 @@ const $ = (id) => document.getElementById(id);
 const state = {
   devices: [],
   selectedId: null,
+  filter: 'all',
+  density: localStorage.getItem('dock-density') || 'md',
   leases: new Map(), // deviceId -> leaseId：每台设备独立租约，可同时占用多台
   warnedExpired: new Set(),
   health: null,
@@ -95,7 +97,8 @@ async function sendAction(deviceId, action, label) {
     if (!dev.online) {
       toast(dev.state === 'unauthorized' ? '请先在手机上授权 USB 调试' : '设备不在线', 'error');
     } else if (!dev.lease) {
-      toast(`请先占用 ${dev.label}（点击面板上的「申请占用」）`, 'error');
+      toast(`请先占用 ${dev.label}（点击设备下方「申请占用」）`, 'error');
+      if (wall) wall.pulseLease(deviceId);
     } else {
       toast(`设备已被 ${dev.lease.holder} 占用`, 'error');
     }
@@ -166,7 +169,7 @@ async function refreshLogs() {
     const entries = data.entries || [];
     if (!entries.length) return;
     const newest = entries[entries.length - 1].id;
-    if (state.logCursor && newest < state.logCursor) state.logs = []; // 服务重启后日志 id 重新计数
+    if (state.logCursor && newest < state.logCursor) state.logs = [];
     const fresh = entries.filter((e) => e.id > state.logCursor);
     if (!fresh.length) return;
     state.logs = state.logs.concat(fresh).slice(-250);
@@ -188,15 +191,58 @@ async function refreshHealth() {
   }
 }
 
+function applyDensity(density) {
+  state.density = ['sm', 'md', 'lg'].includes(density) ? density : 'md';
+  localStorage.setItem('dock-density', state.density);
+  const stage = document.querySelector('.wall-stage');
+  if (stage) stage.dataset.density = state.density;
+  document.querySelectorAll('#density-group .seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.density === state.density);
+  });
+}
+
 // ---------- events ----------
 function bindEvents() {
-  $('device-list').addEventListener('click', (e) => {
-    const item = e.target.closest('[data-id]');
-    if (item) selectDevice(item.dataset.id);
-  });
-
   $('lease-btn').addEventListener('click', () => {
     if (state.selectedId) toggleLease(state.selectedId);
+  });
+
+  // 顶部筛选 & 画面密度
+  $('filter-group').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-filter]');
+    if (!btn) return;
+    state.filter = btn.dataset.filter;
+    document.querySelectorAll('#filter-group .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    if (wall) wall.sync();
+  });
+
+  $('density-group').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-density]');
+    if (btn) applyDensity(btn.dataset.density);
+  });
+
+  // 无线连接弹层
+  const popover = $('connect-popover');
+  const toggleBtn = $('connect-toggle');
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    popover.hidden = !popover.hidden;
+    if (!popover.hidden) $('connect-input').focus();
+  });
+  popover.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => {
+    if (!popover.hidden) popover.hidden = true;
+  });
+
+  // 右侧底部标签页切换
+  document.querySelector('.tab-bar').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    const target = btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.dataset.pane === target));
   });
 
   document.querySelectorAll('.keybtn[data-key]').forEach((btn) => {
@@ -255,6 +301,7 @@ function bindEvents() {
       const res = await api('POST', '/api/devices/connect', { address });
       toast(res.output || '连接指令已发送', 'ok');
       input.value = '';
+      popover.hidden = true;
       await refreshDevices();
     } catch (err) {
       toast(err.message, 'error');
@@ -265,6 +312,7 @@ function bindEvents() {
 }
 
 async function init() {
+  applyDensity(state.density);
   wall = new DeviceWall({
     wallEl: $('device-wall'),
     emptyEl: $('wall-empty'),
