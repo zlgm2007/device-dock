@@ -5,14 +5,18 @@
 //   停止 = 关闭代理 + 恢复手机原代理设置 + 移除 reverse（手动/释放/租约到期/设备离线/服务退出均会触发）
 // 抓包期间周期采集手机前台 App 包名，归到请求记录上，便于按 App 排查。
 
+const fs = require('node:fs');
 const path = require('node:path');
 
 const { NetworkStore } = require('./net-store');
 const { NetProxy } = require('./net-proxy');
 const { CertAuthority } = require('./cert-authority');
+const { CertStore } = require('./app-certs');
+const { MitmManager } = require('./mitm');
+const { startAppCapture } = require('./app-runner');
 const { HttpError } = require('./pool');
 
-const MODE_LABEL = { mitm: 'HTTPS 解密', tunnel: '仅记录域名' };
+const MODE_LABEL = { mitm: 'HTTPS 解密', tunnel: '仅记录域名', app: '专用 CA 抓包' };
 const REASON_LABEL = {
   manual: '手动停止',
   restart: '重新开始',
@@ -47,6 +51,8 @@ class NetCapture {
     this.appPollMs = config.netAppPollMs || 1500;
     this.stores = new Map();
     this.sessions = new Map();
+    // 正在开启抓包（涉及多次 await）的设备：残留代理清理时需跳过，避免误清新设置
+    this.starting = new Set();
     this.lastStates = new Map();
     this.ca = new CertAuthority({
       dir: path.join(config.dataDir, 'certs'),
@@ -54,10 +60,23 @@ class NetCapture {
       logger,
     });
     this.caReadyPromise = this.enabled ? this.ca.init() : Promise.resolve(false);
+    // 按 App 专用 CA（data/certs/<appId>/）+ mitmproxy 独立实例
+    this.certs = new CertStore({ config, logger });
+    this.mitm = new MitmManager({ config, certs: this.certs, logger });
+    this.captureDir = path.join(config.dataDir, 'captures');
+    this.flowPollMs = config.capturePollMs || 500;
+    try {
+      fs.mkdirSync(this.captureDir, { recursive: true });
+    } catch {
+      /* ignore */
+    }
   }
 
   async ready() {
     await this.caReadyPromise;
+    if (this.enabled && this.config.captureEnabled !== false) {
+      await this.certs.ensureDefaults();
+    }
     return this;
   }
 
@@ -87,6 +106,8 @@ class NetCapture {
     const store = this.storeOf(deviceId, false);
     const last = this.lastStates.get(deviceId) || null;
     const ca = this.ca;
+    const app = session && session.appSession ? session.appSession.publicState() : null;
+    const warnings = app ? app.warnings : [];
     return {
       active: Boolean(session),
       mode: session ? session.mode : null,
@@ -96,24 +117,60 @@ class NetCapture {
       proxy: `127.0.0.1:${this.devicePort}`,
       startedAt: session ? session.startedAt : null,
       foreground: session && session.foreground && session.foreground.package ? session.foreground.package : null,
-      bypass: session ? [...session.proxy.bypass] : [],
-      ca: {
-        ready: ca.ready,
-        fingerprint: ca.fingerprint,
-        path: ca.caCertPath || null,
-        pushed: session ? Boolean(session.caPushed) : false,
-        error: ca.error,
-      },
+      bypass: session && session.proxy ? [...session.proxy.bypass] : [],
+      // 按 App 专用 CA 抓包（mitmproxy）会话信息
+      appId: app ? app.appId : (last && last.appId) || null,
+      appName: app ? app.appName : null,
+      packageName: app ? app.packageName : null,
+      domains: app ? app.domains : [],
+      root: app ? app.root : null,
+      injected: app ? app.injected : null,
+      quicBlocked: app ? app.quicBlocked : null,
+      warnings,
+      simulated: app ? app.simulated : false,
+      caPushedTo: app ? app.caPushedTo : null,
+      mitmPort: app ? app.mitmPort : null,
+      ca: app
+        ? {
+            ready: Boolean(app.caFingerprint),
+            fingerprint: app.caFingerprint,
+            path: app.caPath,
+            pushed: Boolean(app.caPushedTo) || app.injected,
+            error: null,
+          }
+        : {
+            ready: ca.ready,
+            fingerprint: ca.fingerprint,
+            path: ca.caCertPath || null,
+            pushed: session ? Boolean(session.caPushed) : false,
+            error: ca.error,
+          },
       note: session ? session.note || null : last && last.reason ? `上次停止原因：${REASON_LABEL[last.reason] || last.reason}` : null,
       lastReason: last ? last.reason : null,
       lastRestored: last ? Boolean(last.restored) : null,
       entryCount: store ? store.entries.length : 0,
-      stats: session ? { ...session.proxy.stats } : null,
+      stats: session && session.proxy ? { ...session.proxy.stats } : null,
+      mitm: {
+        available: this.mitm.available,
+        bin: this.mitm.bin || null,
+      },
     };
   }
 
-  async start(deviceId, { leaseId, mode = 'mitm', bypass } = {}) {
+  async start(deviceId, options = {}) {
+    this.starting.add(deviceId);
+    try {
+      return await this.startInternal(deviceId, options);
+    } finally {
+      this.starting.delete(deviceId);
+    }
+  }
+
+  async startInternal(deviceId, { leaseId, mode = 'mitm', bypass, appId, launch } = {}) {
     this.ensureEnabled();
+    if (appId || mode === 'app') {
+      return this.startApp(deviceId, { leaseId, appId: appId || 'xiaohongshu', launch });
+    }
     const dev = this.pool.requireOnline(deviceId);
     const lease = this.pool.authorize(deviceId, leaseId);
     const provider = this.pool.providerOf(dev);
@@ -226,6 +283,11 @@ class NetCapture {
     return this.state(deviceId);
   }
 
+  /** 按 App 专用 CA 抓包：独立 CA + 独立 mitmdump 实例 + 系统 CA 注入/QUIC 阻断（root）或降级告警 */
+  startApp(deviceId, options = {}) {
+    return startAppCapture(this, deviceId, options);
+  }
+
   async pollForeground(session) {
     if (session.polling || typeof session.provider.foregroundPackage !== 'function') return;
     session.polling = true;
@@ -260,22 +322,31 @@ class NetCapture {
     }
     this.sessions.delete(deviceId);
     for (const t of session.timers) clearInterval(t);
-    try {
-      await session.proxy.stop();
-    } catch (err) {
-      this.logger.warn(`[net] 停止抓包代理出错：${err.message}`);
-    }
     let restored = false;
-    try {
-      await session.provider.setGlobalProxy(session.serial, session.previousProxy || ':0');
-      if (typeof session.provider.reverseRemove === 'function') {
-        await session.provider.reverseRemove(session.serial, this.devicePort);
+    if (session.appSession) {
+      try {
+        const result = await session.appSession.stop();
+        restored = Boolean(result && result.restored);
+      } catch (err) {
+        this.logger.warn(`[net] 停止专用 CA 抓包出错：${err.message}`);
       }
-      restored = true;
-    } catch (err) {
-      this.logger.warn(`[net] 恢复手机代理失败（设备可能已离线）：${err.message}`);
+    } else {
+      try {
+        await session.proxy.stop();
+      } catch (err) {
+        this.logger.warn(`[net] 停止抓包代理出错：${err.message}`);
+      }
+      try {
+        await session.provider.setGlobalProxy(session.serial, session.previousProxy || ':0');
+        if (typeof session.provider.reverseRemove === 'function') {
+          await session.provider.reverseRemove(session.serial, this.devicePort);
+        }
+        restored = true;
+      } catch (err) {
+        this.logger.warn(`[net] 恢复手机代理失败（设备可能已离线）：${err.message}`);
+      }
     }
-    this.lastStates.set(deviceId, { reason, stoppedAt: Date.now(), restored });
+    this.lastStates.set(deviceId, { reason, stoppedAt: Date.now(), restored, appId: session.appId || null });
     const dev = this.pool.devices.get(deviceId);
     const label = REASON_LABEL[reason] || reason;
     this.pool.audit('net.capture.stop', {
@@ -300,26 +371,41 @@ class NetCapture {
   async stopAll() {
     const ids = [...this.sessions.keys()];
     await Promise.all(ids.map((id) => this.stop(id, { internal: true, reason: 'shutdown' }).catch(() => {})));
+    await this.mitm.stopAll().catch(() => {});
   }
 
-  /** 启动时清理上次异常退出残留的抓包代理（仅清理指向本服务代理地址的设置） */
+  /**
+   * 清理单台设备残留的抓包代理（仅当手机仍指向本服务代理地址、且当前没有抓包会话时）。
+   * 典型场景：设备离线期间停止抓包无法恢复代理，设备重新上线后 adb reverse 已被系统清除，
+   * 但手机 http_proxy 仍为 127.0.0.1:8790 → 所有网页打不开（5G 信号本身正常）。
+   */
+  async cleanStaleProxyFor(device) {
+    if (!this.enabled || !device) return false;
+    if (device.provider !== 'adb' || device.state !== 'online') return false;
+    if (this.sessions.has(device.id) || this.starting.has(device.id)) return false;
+    const expected = `127.0.0.1:${this.devicePort}`;
+    try {
+      const provider = this.pool.providerOf(device);
+      if (typeof provider.getGlobalProxy !== 'function') return false;
+      const current = await provider.getGlobalProxy(device.serial);
+      if (current !== expected) return false;
+      // await 期间可能刚开启抓包，落盘前再确认一次
+      if (this.sessions.has(device.id) || this.starting.has(device.id)) return false;
+      await provider.setGlobalProxy(device.serial, ':0');
+      if (typeof provider.reverseRemove === 'function') await provider.reverseRemove(device.serial, this.devicePort);
+      this.logger.warn(`[net] 检测到 ${device.label} 残留抓包代理（${current}），已自动清理`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 启动/设备恢复时清理上次异常退出或离线期间残留的抓包代理（仅清理指向本服务代理地址的设置） */
   async recoverStaleProxy() {
     if (!this.enabled) return;
     await this.caReadyPromise;
-    const expected = `127.0.0.1:${this.devicePort}`;
     for (const dev of this.pool.devices.values()) {
-      if (dev.provider !== 'adb' || dev.state !== 'online') continue;
-      try {
-        const provider = this.pool.providerOf(dev);
-        if (typeof provider.getGlobalProxy !== 'function') continue;
-        const current = await provider.getGlobalProxy(dev.serial);
-        if (current !== expected) continue;
-        await provider.setGlobalProxy(dev.serial, ':0');
-        if (typeof provider.reverseRemove === 'function') await provider.reverseRemove(dev.serial, this.devicePort);
-        this.logger.warn(`[net] 检测到 ${dev.label} 残留抓包代理（${current}），已自动清理`);
-      } catch {
-        /* 忽略单设备清理失败 */
-      }
+      await this.cleanStaleProxyFor(dev);
     }
   }
 

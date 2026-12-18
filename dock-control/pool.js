@@ -36,6 +36,8 @@ class DevicePool {
     this.lastRefreshAt = 0;
     this.timer = null;
     this.refreshing = null;
+    // 设备从离线恢复上线时的回调（如：清理手机侧残留抓包代理）
+    this.onDeviceOnline = null;
 
     fs.mkdirSync(config.dataDir, { recursive: true });
     this.stateFile = path.join(config.dataDir, 'state.json');
@@ -200,6 +202,11 @@ class DevicePool {
           });
           if (dev.state === 'online') {
             this.logger.log(`[pool] 设备上线 ${dev.label}（${item.serial}）`);
+            if (typeof this.onDeviceOnline === 'function') {
+              Promise.resolve()
+                .then(() => this.onDeviceOnline(dev))
+                .catch((err) => this.logger.warn(`[pool] 设备上线回调失败：${err.message}`));
+            }
           } else {
             this.logger.warn(
               `[pool] 设备${dev.state === 'unauthorized' ? '未授权 USB 调试' : '离线'} ${dev.label}（${item.serial}）`,

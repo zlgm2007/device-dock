@@ -220,8 +220,9 @@
                 <span id="net-status-hint" class="hint">选择设备后可查看</span>
               </div>
               <div class="net-actions">
-                <select id="net-mode" class="net-select" title="HTTPS 处理方式">
-                  <option value="mitm">HTTPS 解密</option>
+                <select id="net-mode" class="net-select" title="抓包配置（按 App 专用 CA 或通用代理）">
+                  <option value="app:xiaohongshu">小红书 CA</option>
+                  <option value="mitm">通用 CA（HTTPS 解密）</option>
                   <option value="tunnel">仅记录域名</option>
                 </select>
                 <button id="net-toggle" class="btn btn-primary btn-sm" disabled>开始抓包</button>

@@ -283,7 +283,8 @@ if [ "$cmd" = "version" ]; then
   exit 0
 fi
 if [ "$cmd" = "devices" ]; then
-  printf 'List of devices attached\\nFAKE-0001\\tdevice model:Fake_Phone\\n'
+  printf 'List of devices attached\\n'
+  if [ ! -f "$STATE/hidden" ]; then printf 'FAKE-0001\\tdevice model:Fake_Phone\\n'; fi
   exit 0
 fi
 if [ "$cmd" = "-s" ]; then
@@ -485,6 +486,35 @@ exit 0
     assert.equal(stopped.data.lastReason, 'manual');
     assert.equal(proxyState(), ':0');
     ok('手动停止需校验租约凭据并恢复代理');
+
+    // 设备离线期间残留抓包代理（停止时设备不在线无法恢复）：重新上线后应自动清理
+    fs.writeFileSync(path.join(stateDir, 'proxy'), '127.0.0.1:8790');
+    fs.writeFileSync(path.join(stateDir, 'hidden'), '1');
+    let offline = false;
+    for (let i = 0; i < 30; i += 1) {
+      const list = await api('GET', '/api/devices');
+      const d = list.data.devices.find((x) => x.id === 'FAKE-0001');
+      if (d && !d.online) {
+        offline = true;
+        break;
+      }
+      await sleep(150);
+    }
+    assert.ok(offline, '隐藏设备后应判定离线');
+    fs.unlinkSync(path.join(stateDir, 'hidden'));
+    let cleaned = false;
+    for (let i = 0; i < 30; i += 1) {
+      const list = await api('GET', '/api/devices');
+      const d = list.data.devices.find((x) => x.id === 'FAKE-0001');
+      if (d && d.online && proxyState() === ':0') {
+        cleaned = true;
+        break;
+      }
+      await sleep(150);
+    }
+    assert.ok(cleaned, `设备恢复上线后应自动清理残留抓包代理，实际代理=${proxyState()}`);
+    assert.match(serverLog, /残留抓包代理/);
+    ok('设备离线遗留抓包代理，重新上线后自动清理（恢复手机上网）');
   } finally {
     server.kill('SIGTERM');
     await sleep(300);

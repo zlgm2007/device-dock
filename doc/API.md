@@ -17,9 +17,11 @@
 | POST | `/api/devices/:id/action` | 执行控制动作（需租约） |
 | GET | `/api/audit` | 最近操作审计 |
 | GET | `/api/logs` | 服务端运行日志（支持增量游标） |
-| GET | `/api/network/ca.crt` | 下载本机抓包 CA 证书（HTTPS 解密用） |
+| GET | `/api/network/ca.crt` | 下载本机通用抓包 CA 证书（HTTPS 解密用） |
+| GET | `/api/certs` | 按 App 专用 CA 列表（如「小红书 CA」）与 mitmdump 可用性 |
+| GET | `/api/certs/:appId/ca.crt` | 下载指定 App 的专用 CA 证书 |
 | GET | `/api/devices/:id/network` | 手机网络请求列表（支持 `after` 增量游标）与抓包状态 |
-| POST | `/api/devices/:id/network/start` | 开启抓包（需租约）：下发 adb reverse + 手机全局代理 |
+| POST | `/api/devices/:id/network/start` | 开启抓包（需租约）：下发 adb reverse + 手机全局代理；带 `appId` 时走专用 CA + mitmproxy |
 | POST | `/api/devices/:id/network/stop` | 停止抓包（需租约）：恢复手机原代理设置 |
 | POST | `/api/devices/:id/network/clear` | 清空该设备网络请求记录（需租约） |
 | GET | `/api/devices/:id/network/export?format=har\|json` | 导出抓包记录（HAR 1.2 / 原始 JSON） |
@@ -344,8 +346,15 @@ curl -s -X POST $BASE/api/devices/DEMO-0001/release \
 { "leaseId": "ls_xxx", "mode": "mitm", "bypass": ["example.com", "*.pinned.app"] }
 ```
 
-- `mode`：`mitm`（默认，HTTPS 用本机 CA 解密，App 拒绝证书时自动直通）或 `tunnel`（仅记录域名/端口/流量）；本机缺少 openssl 时自动降级为 `tunnel`。
+按 App 专用 CA（mitmproxy）抓包：
+
+```json
+{ "leaseId": "ls_xxx", "appId": "xiaohongshu" }
+```
+
+- `mode`：`mitm`（默认，HTTPS 用本机通用 CA 解密，App 拒绝证书时自动直通）或 `tunnel`（仅记录域名/端口/流量）；本机缺少 openssl 时自动降级为 `tunnel`。
 - `bypass` 可省略：直通域名后缀列表（字符串数组或逗号分隔字符串），命中的域名不解密、直接隧道转发。
+- `appId`（可选，或 `mode:"app"` 默认 `xiaohongshu`）：使用该 App 的专用 CA（`data/certs/<appId>/`）启动独立 mitmdump 实例；也可带 `launch: true` 抓包时拉起该 App。响应中 `mode` 为 `"app"`，并包含 `appId / appName / packageName / domains / root / injected / quicBlocked / warnings / simulated / caPushedTo / mitmPort / ca`。未知 `appId` 返回 `404`；mitmdump 未安装返回 `502`。
 
 响应（与 `GET /network` 中的 `capture` 结构一致）：
 
@@ -417,4 +426,32 @@ curl -s -X POST $BASE/api/devices/DEMO-0001/release \
 
 ### GET /api/network/ca.crt
 
-下载本机 CA 证书（PEM，`application/x-x509-ca-cert`）；CA 未就绪返回 `503`。证书存放在 `DOCK_DATA_DIR/certs/`。
+下载本机通用 CA 证书（PEM，`application/x-x509-ca-cert`）；CA 未就绪返回 `503`。证书存放在 `DOCK_DATA_DIR/certs/`。
+
+### GET /api/certs
+
+```jsonc
+{
+  "certs": [
+    {
+      "appId": "xiaohongshu",
+      "name": "小红书 CA",
+      "packageName": "com.xingin.xhs",
+      "domains": ["xiaohongshu.com", "xhscdn.com", "xingin.com", "xhslink.com"],
+      "pinning": "auto",
+      "caCn": "DeviceDock-XHS-CA",
+      "caFingerprint": "AE:FA:…",
+      "caSubject": "CN=DeviceDock-XHS-CA, O=DeviceDock",
+      "caNotAfter": "…",
+      "createdAt": 1797500000000,
+      "caPath": "/…/data/certs/xiaohongshu/ca.crt"
+    }
+  ],
+  "captureEnabled": true,
+  "mitm": { "available": true, "bin": "/…/mitmdump" }
+}
+```
+
+### GET /api/certs/:appId/ca.crt
+
+下载指定 App 的专用 CA 证书（PEM，`Content-Disposition: attachment; filename="DeviceDock-<appId>-CA.crt"`）；未知 `appId` 返回 `404`。

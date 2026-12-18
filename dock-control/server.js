@@ -98,7 +98,23 @@ async function main() {
           : `仅记录域名（${capture.ca.error || 'CA 未就绪'}）`
       }`,
     );
+    if (config.captureEnabled !== false) {
+      const apps = capture.certs
+        .list()
+        .map((c) => (c.error ? `${c.appId}（未就绪：${c.error}）` : c.name))
+        .join('、');
+      logger.log(
+        `[dock] 专用 CA 抓包: ${
+          capture.mitm.available
+            ? `mitmdump 就绪（${capture.mitm.bin}）· ${apps}`
+            : '未找到 mitmdump（brew install mitmproxy 或 ~/.device-dock/mitm/bin/mitmdump），按 App 抓包不可用'
+        }`,
+      );
+    }
   }
+  // 设备从离线恢复上线时复查是否残留抓包代理：离线期间停止抓包无法恢复手机代理，
+  // 而重新枚举后 adb reverse 已被系统清除，手机 http_proxy 仍指向 127.0.0.1:8790 会打不开网页。
+  pool.onDeviceOnline = (dev) => capture.cleanStaleProxyFor(dev);
   await pool.refresh();
   pool.start();
   await capture.recoverStaleProxy();

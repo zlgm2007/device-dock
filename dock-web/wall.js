@@ -2,6 +2,8 @@
 // 每台设备拥有独立、常驻的 DOM 面板与画面流：切换聚焦或筛选只改样式/显隐，不重建 <img>，
 // 在线设备的实时流因此不会被切断重连；多台设备可同屏平铺观看并各自占用/控制。
 
+import { bindWallGestures } from './wall-gesture.js';
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const OFFLINE_FORCE_RECONNECT_MS = 30000; // 离线超过 30s（服务端会话可能已超时关闭）恢复时强制重连
 
@@ -13,7 +15,8 @@ export class DeviceWall {
     this.actions = actions;
     this.toast = toast;
     this.slots = new Map();
-    this.drag = null;
+    // 按 pointerId 跟踪每根手指：两台手机可同时操作，互不覆盖
+    this.drags = new Map();
     this.bindEvents();
   }
 
@@ -59,93 +62,7 @@ export class DeviceWall {
       if (panel) this.actions.onSelect(panel.dataset.id);
     });
 
-    wall.addEventListener('pointerdown', (e) => {
-      const box = e.target.closest('.screen-box');
-      if (!box) return;
-      if (e.button !== undefined && e.button !== 0) return;
-      const panel = box.closest('.device-panel');
-      if (!panel) return;
-      const id = panel.dataset.id;
-      try {
-        box.setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-      const rect = box.getBoundingClientRect();
-      this.drag = {
-        id,
-        box,
-        rect,
-        x: e.clientX,
-        y: e.clientY,
-        t: performance.now(),
-        line: null,
-      };
-      this.actions.onSelect(id);
-    });
-
-    wall.addEventListener('pointermove', (e) => {
-      if (!this.drag) return;
-      const d = this.drag;
-      const dist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
-      if (dist < 10) return;
-      const layer = d.box.querySelector('.ripple-layer');
-      if (!layer) return;
-      if (!d.line) {
-        d.line = document.createElement('div');
-        d.line.className = 'drag-line';
-        layer.appendChild(d.line);
-      }
-      const x1 = d.x - d.rect.left;
-      const y1 = d.y - d.rect.top;
-      const x2 = e.clientX - d.rect.left;
-      const y2 = e.clientY - d.rect.top;
-      const len = Math.hypot(x2 - x1, y2 - y1);
-      const deg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-      d.line.style.left = `${x1}px`;
-      d.line.style.top = `${y1}px`;
-      d.line.style.width = `${len}px`;
-      d.line.style.transform = `rotate(${deg}deg)`;
-    });
-
-    wall.addEventListener('pointerup', (e) => {
-      if (!this.drag) return;
-      const d = this.drag;
-      this.drag = null;
-      if (d.line) d.line.remove();
-      const box = d.box;
-      const rect = box.getBoundingClientRect();
-      const dev = this.deviceOf(d.id);
-      if (!dev) return;
-      const w = (dev.props && dev.props.width) || 1080;
-      const h = (dev.props && dev.props.height) || 2340;
-      const toDev = (cx, cy) => ({
-        x: Math.round(Math.min(1, Math.max(0, (cx - rect.left) / rect.width)) * w),
-        y: Math.round(Math.min(1, Math.max(0, (cy - rect.top) / rect.height)) * h),
-      });
-      const dist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
-      const dt = performance.now() - d.t;
-      const p1 = toDev(d.x, d.y);
-      const p2 = toDev(e.clientX, e.clientY);
-      this.ripple(box, e.clientX - rect.left, e.clientY - rect.top);
-      if (dist < 8 && dt < 700) {
-        this.actions.onGesture(d.id, { type: 'tap', x: p1.x, y: p1.y });
-      } else {
-        this.actions.onGesture(d.id, {
-          type: 'swipe',
-          x1: p1.x,
-          y1: p1.y,
-          x2: p2.x,
-          y2: p2.y,
-          duration: Math.round(Math.min(2000, Math.max(100, dt))),
-        });
-      }
-    });
-
-    wall.addEventListener('pointercancel', () => {
-      if (this.drag && this.drag.line) this.drag.line.remove();
-      this.drag = null;
-    });
+    bindWallGestures(this, wall);
   }
 
   ripple(box, x, y) {

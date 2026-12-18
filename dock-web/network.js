@@ -139,6 +139,41 @@ function renderCaBar(net, capture) {
     bar.hidden = true;
     return;
   }
+  if (capture.mode === 'app') {
+    const lines = [];
+    const ca = (capture.ca && capture.ca) || {};
+    lines.push(
+      `<b>${esc(capture.appName || '专用 CA')}</b> · 域名白名单：${esc((capture.domains || []).join(', ') || '—')}${
+        ca.fingerprint ? ` · 指纹 ${esc(String(ca.fingerprint).slice(0, 23))}…` : ''
+      }`,
+    );
+    if (capture.simulated) {
+      lines.push('演示设备：模拟流量（不触碰真实网络）');
+    } else if (capture.root) {
+      lines.push(
+        capture.injected
+          ? '系统信任库：已注入专用 CA（已重启 zygote 时 App 会短暂重启）'
+          : '系统信任库：未注入',
+      );
+      lines.push(capture.quicBlocked ? 'QUIC 阻断：已拒绝该 App 的 UDP 443（逼回落 TCP）' : 'QUIC 阻断：未生效（UDP 443 可能抓不到）');
+    } else {
+      lines.push(
+        '<span class="net-ca-warn">设备未 root：无法写入系统信任库与阻断 QUIC，小红书大概率无法解密 HTTPS（仅代理链路生效）</span>',
+      );
+    }
+    for (const w of capture.warnings || []) {
+      if (capture.root && /未 root/.test(w)) continue;
+      if (capture.root === false && /未 root/.test(w)) continue;
+      lines.push(esc(w));
+    }
+    const links = [`<a href="/api/certs/${encodeURIComponent(capture.appId || '')}/ca.crt" download>下载 ${esc(capture.appName || '专用 CA')} 证书</a>`];
+    if (capture.caPushedTo) links.push(`已推送用户证书到 <code>${esc(capture.caPushedTo)}</code>`);
+    lines.push(links.join(' · '));
+    bar.className = `net-ca-bar${capture.root === false ? ' warn' : ''}`;
+    bar.innerHTML = lines.join('<br />');
+    bar.hidden = false;
+    return;
+  }
   if (capture.mode !== 'mitm') {
     bar.hidden = true;
     return;
@@ -177,9 +212,15 @@ export function renderNetwork(state) {
   if (hint) {
     if (!dev) hint.textContent = '选择设备后可查看';
     else if (capture.active) {
-      const modeText = capture.mode === 'mitm' ? 'HTTPS 解密' : '仅记录域名';
-      const fg = capture.foreground ? ` · 前台 ${shortApp(capture.foreground)}` : '';
-      hint.textContent = `抓包中 · ${modeText} · 代理 ${capture.proxy}${fg}`;
+      if (capture.mode === 'app') {
+        const stateText = capture.simulated ? '演示模拟' : capture.root ? 'root 注入' : '未 root 降级';
+        const fg = capture.foreground ? ` · 前台 ${shortApp(capture.foreground)}` : '';
+        hint.textContent = `抓包中 · ${capture.appName || '专用 CA'}（${stateText}）· 代理 ${capture.proxy}${fg}`;
+      } else {
+        const modeText = capture.mode === 'mitm' ? 'HTTPS 解密' : '仅记录域名';
+        const fg = capture.foreground ? ` · 前台 ${shortApp(capture.foreground)}` : '';
+        hint.textContent = `抓包中 · ${modeText} · 代理 ${capture.proxy}${fg}`;
+      }
     } else if (!can) hint.textContent = '未抓包 · 占用设备后可开启';
     else hint.textContent = capture.note || '未抓包 · 点击「开始抓包」';
   }
@@ -198,7 +239,12 @@ export function renderNetwork(state) {
   const modeSel = $('net-mode');
   if (modeSel) {
     modeSel.disabled = !can || Boolean(capture.active);
-    if (capture.active && capture.mode) modeSel.value = capture.mode;
+    if (capture.active && capture.mode === 'app' && capture.appId) {
+      const val = `app:${capture.appId}`;
+      if ([...modeSel.options].some((o) => o.value === val)) modeSel.value = val;
+    } else if (capture.active && capture.mode) {
+      modeSel.value = capture.mode;
+    }
   }
   const clearBtn = $('net-clear');
   if (clearBtn) clearBtn.disabled = !can || !net.entries.length;

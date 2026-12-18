@@ -80,6 +80,9 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
             caReady: Boolean(capture.ca.ready),
             openssl: capture.ca.openssl || null,
             error: capture.ca.error || null,
+            captureEnabled: config.captureEnabled !== false,
+            mitmAvailable: Boolean(capture.mitm && capture.mitm.available),
+            mitmBin: (capture.mitm && capture.mitm.bin) || null,
           }
         : { enabled: false, devicePort: null, caReady: false, openssl: null, error: '未初始化' },
       providers: providers.map((p) => ({ name: p.name, available: p.name !== 'adb' || Boolean(p.available), lastError: p.lastError || null })),
@@ -203,6 +206,45 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
     },
     {
       method: 'GET',
+      pattern: /^\/api\/certs$/,
+      handle: async () => {
+        const net = requireCapture();
+        return {
+          status: 200,
+          body: {
+            certs: net.certs.list(),
+            captureEnabled: config.captureEnabled !== false,
+            mitm: { available: net.mitm.available, bin: net.mitm.bin || null },
+          },
+        };
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/certs\/([^/]+)\/ca\.crt$/,
+      handle: async ({ res, params }) => {
+        const net = requireCapture();
+        const appId = params[0];
+        let file;
+        try {
+          file = net.certs.caCertPath(appId);
+        } catch (err) {
+          throw new HttpError(err.status || 404, err.message);
+        }
+        const pem = require('node:fs').readFileSync(file);
+        const safe = String(appId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        res.writeHead(200, {
+          'Content-Type': 'application/x-x509-ca-cert',
+          'Content-Disposition': `attachment; filename="DeviceDock-${safe}-CA.crt"`,
+          'Cache-Control': 'no-store',
+          'Content-Length': pem.length,
+        });
+        res.end(pem);
+        return null;
+      },
+    },
+    {
+      method: 'GET',
       pattern: /^\/api\/network\/ca\.crt$/,
       handle: async ({ res }) => {
         const net = requireCapture();
@@ -239,7 +281,13 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
         const leaseId = body.leaseId || req.headers['x-dock-lease'];
         return {
           status: 200,
-          body: await net.start(params[0], { leaseId, mode: body.mode, bypass: body.bypass }),
+          body: await net.start(params[0], {
+            leaseId,
+            mode: body.mode,
+            bypass: body.bypass,
+            appId: body.appId,
+            launch: body.launch,
+          }),
         };
       },
     },

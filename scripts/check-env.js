@@ -9,6 +9,7 @@ const config = require('../dock-control/config');
 const { AdbProvider, findAdb } = require('../dock-control/adb-provider');
 const { findFfmpeg } = require('../dock-control/stream');
 const { findOpenssl } = require('../dock-control/cert-authority');
+const { findMitmdump } = require('../dock-control/mitm');
 
 function adbShell(adbPath, serial, script) {
   try {
@@ -57,6 +58,14 @@ async function main() {
   const openssl = findOpenssl(config.opensslPath);
   console.log(`openssl    : ${openssl || '未找到（手机网络抓包仅能记录域名，HTTPS 解密不可用）'}`);
   console.log(`网络抓包   : ${config.netEnabled ? (openssl ? `可用（手机代理 127.0.0.1:${config.netDevicePort}）` : '仅记录域名') : '已关闭 (DOCK_NET=0)'}`);
+  const mitm = findMitmdump(config.mitmdumpPath);
+  const captureState =
+    config.captureEnabled === false
+      ? '已关闭 (DOCK_CAPTURE=0)'
+      : mitm
+        ? `可用（mitmdump: ${mitm} · 专用 CA 按 App 管理 data/certs/<appId>/）`
+        : '未找到 mitmdump（brew install mitmproxy 或 python3 -m venv ~/.device-dock/mitm && ~/.device-dock/mitm/bin/pip install mitmproxy）';
+  console.log(`专用 CA抓包: ${captureState}`);
 
   console.log('──────────────────────────────');
   let list = [];

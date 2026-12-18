@@ -1,5 +1,6 @@
 import { renderAll, renderHealth, renderAudit, renderLogs, canControlDevice, fmtTime } from './render.js';
 import { renderNetwork } from './network.js';
+import { createNetClient } from './net-client.js';
 import { DeviceWall } from './wall.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +28,8 @@ const state = {
     statusFilter: 'all',
     loading: false,
   },
+  certs: [],
+  mitm: null,
   holder: (() => {
     let h = localStorage.getItem('dock-holder');
     if (!h) {
@@ -38,6 +41,15 @@ const state = {
 };
 
 let wall = null;
+
+// 手机网络面板逻辑（抓包下拉/轮询/开关/清空/导出）
+const netClient = createNetClient({
+  state,
+  api,
+  toast,
+  refreshLogs: () => refreshLogs(),
+  refreshAudit: () => refreshAudit(),
+});
 
 function deviceOf(id) {
   return state.devices.find((d) => d.id === id) || null;
@@ -73,15 +85,6 @@ function toast(message, kind = '', ms = 2600) {
   setTimeout(() => el.remove(), ms);
 }
 
-function resetNetForDevice(id = state.selectedId) {
-  state.net.deviceId = id;
-  state.net.entries = [];
-  state.net.cursor = 0;
-  state.net.epoch = null;
-  state.net.capture = null;
-  state.net.expandedId = null;
-}
-
 function renderUi() {
   renderAll(state);
   renderNetwork(state);
@@ -92,10 +95,10 @@ function renderUi() {
 function selectDevice(id) {
   if (!id || !deviceOf(id) || state.selectedId === id) return;
   state.selectedId = id;
-  if (state.net.deviceId !== id) resetNetForDevice(id);
+  if (state.net.deviceId !== id) netClient.resetNetForDevice(id);
   renderUi();
   wall.sync();
-  refreshNetwork(true);
+  netClient.refreshNetwork(true);
 }
 
 async function toggleLease(id) {
@@ -117,102 +120,7 @@ async function toggleLease(id) {
   }
   await refreshDevices();
   refreshAudit();
-  refreshNetwork(true);
-}
-
-async function refreshNetwork(force = false) {
-  const id = state.selectedId;
-  if (!id) return;
-  if (state.net.deviceId !== id) resetNetForDevice(id);
-  const net = state.net;
-  if (net.loading) return;
-  net.loading = true;
-  try {
-    const useAfter = net.epoch != null && !force;
-    const qs = useAfter ? `?after=${encodeURIComponent(net.cursor)}&limit=300` : '?limit=300';
-    const data = await api('GET', `/api/devices/${encodeURIComponent(id)}/network${qs}`);
-    if (state.selectedId !== id) return;
-    const epochChanged = net.epoch !== data.epoch;
-    if (!useAfter || epochChanged) {
-      net.entries = data.entries || [];
-    } else {
-      const known = new Set(net.entries.map((e) => e.id));
-      const fresh = (data.entries || []).filter((e) => !known.has(e.id));
-      net.entries = net.entries.concat(fresh).slice(-300);
-    }
-    net.cursor = data.cursor;
-    net.epoch = data.epoch;
-    net.capture = data.capture;
-    if (net.expandedId != null && !net.entries.some((e) => e.id === net.expandedId)) net.expandedId = null;
-    renderNetwork(state);
-  } catch {
-    /* 保持上次列表，等待下一轮 */
-  } finally {
-    net.loading = false;
-  }
-}
-
-async function netToggle() {
-  const dev = selectedDev();
-  if (!dev || !state.net.deviceId) return;
-  const leaseId = state.leases.get(dev.id);
-  if (!leaseId || !canControlDevice(state, dev)) {
-    toast('请先占用并保持设备在线，再开启抓包', 'error');
-    return;
-  }
-  const active = Boolean(state.net.capture && state.net.capture.active);
-  const btn = $('net-toggle');
-  btn.disabled = true;
-  try {
-    if (active) {
-      await api('POST', `/api/devices/${encodeURIComponent(dev.id)}/network/stop`, { leaseId });
-      toast(`已停止抓包 · ${dev.label}`);
-    } else {
-      const mode = $('net-mode').value === 'tunnel' ? 'tunnel' : 'mitm';
-      const res = await api('POST', `/api/devices/${encodeURIComponent(dev.id)}/network/start`, { leaseId, mode });
-      const modeText = res.mode === 'mitm' ? 'HTTPS 解密' : '仅记录域名';
-      toast(`已开始抓包 · ${modeText}${res.note ? ` · ${res.note}` : ''}`, 'ok', 3400);
-    }
-    await refreshNetwork(true);
-    refreshLogs();
-    refreshAudit();
-  } catch (err) {
-    toast(err.message, 'error');
-    await refreshNetwork(true);
-  }
-}
-
-async function netClear() {
-  const dev = selectedDev();
-  if (!dev) return;
-  const leaseId = state.leases.get(dev.id);
-  if (!leaseId || !canControlDevice(state, dev)) {
-    toast('需占用设备才能清空网络请求记录', 'error');
-    return;
-  }
-  try {
-    await api('POST', `/api/devices/${encodeURIComponent(dev.id)}/network/clear`, { leaseId });
-    state.net.entries = [];
-    state.net.cursor = 0;
-    state.net.epoch = null;
-    state.net.expandedId = null;
-    await refreshNetwork(true);
-    toast('已清空网络请求记录');
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
-
-function netExport() {
-  const dev = selectedDev();
-  if (!dev) return;
-  const a = document.createElement('a');
-  a.href = `/api/devices/${encodeURIComponent(dev.id)}/network/export?format=har`;
-  a.download = '';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  toast('正在导出 HAR 文件…', 'ok', 1800);
+  netClient.refreshNetwork(true);
 }
 
 async function sendAction(deviceId, action, label) {
@@ -271,7 +179,7 @@ async function refreshDevices() {
     if (!state.selectedId || !deviceOf(state.selectedId)) {
       state.selectedId = state.devices.length ? state.devices[0].id : null;
     }
-    if (state.net.deviceId !== state.selectedId) resetNetForDevice();
+    if (state.net.deviceId !== state.selectedId) netClient.resetNetForDevice();
     renderUi();
     wall.sync();
   } catch {
@@ -369,7 +277,7 @@ function bindEvents() {
     const target = btn.dataset.insp;
     document.querySelectorAll('.insp-tab').forEach((b) => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.insp-pane').forEach((p) => p.classList.toggle('active', p.dataset.inspPane === target));
-    if (target === 'network') refreshNetwork(state.net.deviceId !== state.selectedId);
+    if (target === 'network') netClient.refreshNetwork(state.net.deviceId !== state.selectedId);
   });
 
   // 右侧底部标签页切换（设备信息 / 操作审计 / 运行日志）
@@ -387,9 +295,9 @@ function bindEvents() {
   });
 
   // 手机网络请求面板
-  $('net-toggle').addEventListener('click', netToggle);
-  $('net-clear').addEventListener('click', netClear);
-  $('net-export').addEventListener('click', netExport);
+  $('net-toggle').addEventListener('click', netClient.netToggle);
+  $('net-clear').addEventListener('click', netClient.netClear);
+  $('net-export').addEventListener('click', netClient.netExport);
   $('net-mode').addEventListener('change', () => renderNetwork(state));
   $('net-filter').addEventListener('input', (e) => {
     state.net.filter = e.target.value.trim();
@@ -485,14 +393,15 @@ async function init() {
   bindEvents();
   renderUi();
   await refreshHealth();
+  await netClient.refreshCerts();
   await refreshDevices();
   await refreshAudit();
   await refreshLogs();
-  await refreshNetwork(true);
+  await netClient.refreshNetwork(true);
   setInterval(refreshDevices, 2000);
   setInterval(refreshAudit, 2500);
   setInterval(refreshLogs, 1500);
-  setInterval(refreshNetwork, 1200);
+  setInterval(netClient.refreshNetwork, 1200);
   setInterval(refreshHealth, 5000);
 }
 

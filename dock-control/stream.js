@@ -51,6 +51,11 @@ class StreamSession {
     this.minInterval = 1000 / (config.streamFps || 30);
     this.nextDueAt = 0;
     this.lastFrameAt = 0;
+    // 成簇到达的帧（部分机型 USB 全速链路/编码器一批吐出多帧）不能一簇只放一帧、
+    // 也不能连发塞给浏览器：最多暂存 2 帧，到节拍再发，输出节奏均匀且不丢帧。
+    this.queue = [];
+    this.maxQueue = 2;
+    this.paceTimer = null;
   }
 
   start() {
@@ -98,6 +103,7 @@ class StreamSession {
     const gen = ++this.gen;
     this.pipelineHasFrames = false;
     this.framesSinceSpawn = 0;
+    this.clearQueue();
     this.lastAdbErr = '';
     this.lastFfmpegErr = '';
     this.framer = new JpegFramer();
@@ -258,6 +264,7 @@ class StreamSession {
     this.offlineSince = 0;
     this.failures = 0;
     this.gen += 1;
+    this.clearQueue();
     clearTimeout(this.restartTimer);
     this.restartTimer = null;
     this.killPipeline();
@@ -305,14 +312,52 @@ class StreamSession {
   handleFrame(frame, fromPipeline = true) {
     if (this.stopped || this.res.writableEnded) return;
     if (fromPipeline) this.pipelineHasFrames = true;
-    const now = performance.now();
-    // 抽帧到 DOCK_STREAM_FPS：给 2ms 抖动容差，否则 60Hz 源取 60fps 会隔帧丢失。
-    if (now + 2 < this.nextDueAt) return;
-    if (!this.nextDueAt || now - this.nextDueAt > this.minInterval) this.nextDueAt = now;
-    this.nextDueAt += this.minInterval;
-    this.lastFrameAt = now;
     // Backpressure: if the browser is slow, keep only the freshest frames.
-    if (this.res.writableLength > 1.5 * 1024 * 1024) return;
+    if (this.res.writableLength > 1.5 * 1024 * 1024) {
+      this.queue.length = 0;
+      return;
+    }
+    // 超出缓冲上限丢弃最旧帧，保证低延迟；队列排空后按节拍发下一帧。
+    if (this.queue.length >= this.maxQueue) this.queue.shift();
+    this.queue.push(frame);
+    this.drainQueue();
+  }
+
+  drainQueue() {
+    if (this.stopped || this.res.writableEnded || !this.queue.length) return;
+    const now = performance.now();
+    // 给 2ms 抖动容差，否则 60Hz 源取 30fps 会隔帧丢失。
+    if (this.nextDueAt && now + 2 < this.nextDueAt) {
+      this.scheduleDrain(this.nextDueAt - now);
+      return;
+    }
+    const frame = this.queue.shift();
+    // 节拍推进：源低速/停顿较久后回到当前时间起步，避免积攒时间预算后连发；
+    // 正常成簇到达时保留节拍位置，后续帧按 minInterval 均匀补发。
+    if (!this.nextDueAt || now - this.nextDueAt > this.minInterval) this.nextDueAt = now + this.minInterval;
+    else this.nextDueAt += this.minInterval;
+    this.lastFrameAt = now;
+    this.emitFrame(frame);
+    if (this.queue.length) this.scheduleDrain(this.nextDueAt - now);
+  }
+
+  scheduleDrain(delay) {
+    if (this.paceTimer || this.stopped || !this.queue.length) return;
+    this.paceTimer = setTimeout(() => {
+      this.paceTimer = null;
+      this.drainQueue();
+    }, Math.max(1, Math.ceil(delay)));
+    this.paceTimer.unref?.();
+  }
+
+  clearQueue() {
+    this.queue.length = 0;
+    clearTimeout(this.paceTimer);
+    this.paceTimer = null;
+    this.nextDueAt = 0;
+  }
+
+  emitFrame(frame) {
     this.framesInWindow += 1;
     this.totalFrames += 1;
     this.lastFrameKb = Math.round(frame.length / 1024);
@@ -337,6 +382,7 @@ class StreamSession {
     this.stopped = true;
     this.waiting = false;
     this.gen += 1;
+    this.clearQueue();
     clearInterval(this.statsTimer);
     clearInterval(this.healthTimer);
     clearTimeout(this.restartTimer);

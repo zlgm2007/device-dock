@@ -213,7 +213,53 @@ esac
   console.log(`  ✓ 设备离线流暂停等待 + 恢复自动续接（同一连接累计 ${frames} 帧，无「实时流终止」刷屏）`);
 }
 
+// 成簇到达的帧（如 K40 通过 USB 全速链路时每 ~100ms 一批 2~3 帧）应按节拍均匀输出，
+// 不能一簇只放一帧（会被削到 ~10fps），也不能簇内连发（浏览器来不及逐帧绘制）。
+async function testStreamBurstPacing() {
+  const { StreamSession } = streamMod;
+  const frameAt = [];
+  const res = {
+    writableEnded: false,
+    writableLength: 0,
+    write(chunk) {
+      if (typeof chunk === 'string' && chunk.startsWith('--dockframe')) frameAt.push(performance.now());
+      return true;
+    },
+    end() {},
+    on() {},
+  };
+  const session = new StreamSession({
+    deviceId: 'BURST-0001',
+    spec: {},
+    res,
+    config: { ...config, streamFps: 30 },
+    pool: { isOnline: () => true, updateStream: () => {} },
+  });
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(2048), Buffer.from([0xff, 0xd9])]);
+  // 模拟 10 批 × 3 帧，每 ~100ms 一批、簇内间隔 2ms（源约 20fps）
+  for (let batch = 0; batch < 10; batch += 1) {
+    for (let i = 0; i < 3; i += 1) {
+      session.handleFrame(jpeg, true);
+      await sleep(2);
+    }
+    await sleep(94);
+  }
+  await sleep(120);
+  session.stop();
+
+  const gaps = frameAt.slice(1).map((t, i) => t - frameAt[i]);
+  const maxGap = Math.max(...gaps);
+  const minGap = Math.min(...gaps);
+  const avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+  assert.ok(frameAt.length >= 28, `30 帧成簇输入应全部按节拍发出（不丢帧），实际 ${frameAt.length}`);
+  assert.ok(minGap >= 8, `相邻输出帧应保持节拍间隔（不连发塞给浏览器），实际最小间隔 ${minGap.toFixed(1)}ms`);
+  assert.ok(maxGap <= 100, `成簇间隙应被平滑（不应出现 ~100ms 停帧），实际最大间隔 ${maxGap.toFixed(1)}ms`);
+  assert.ok(avgGap >= 25 && avgGap <= 45, `平均帧间隔应接近 33ms（30fps），实际 ${avgGap.toFixed(1)}ms`);
+  console.log(`  ✓ 成簇帧节拍平滑：${frameAt.length} 帧，间隔 ${minGap.toFixed(0)}~${maxGap.toFixed(0)}ms（平均 ${avgGap.toFixed(0)}ms，源 ~100ms 一批）`);
+}
+
 testFramer();
+await testStreamBurstPacing();
 await testStreamPipeline();
 await testStreamResilience();
 console.log('\n实时流测试全部通过 ✅');

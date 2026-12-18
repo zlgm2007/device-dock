@@ -61,6 +61,13 @@ const config = {
   netPreviewBytes: Math.max(0, Math.min(65536, num(process.env.DOCK_NET_PREVIEW_BYTES, 4096))),
   netAppPollMs: Math.max(500, num(process.env.DOCK_NET_APP_POLL_MS, 1500)),
   opensslPath: process.env.DOCK_OPENSSL || '',
+
+  // 按 App 专用 CA 抓包（mitmproxy）：每个 App 独立 CA（data/certs/<appId>/）+ 独立 mitmdump 实例 + 域名白名单
+  captureEnabled: process.env.DOCK_CAPTURE !== '0',
+  mitmdumpPath: process.env.DOCK_MITMDUMP || '',
+  captureBasePort: Math.min(65535, Math.max(1024, num(process.env.DOCK_CAPTURE_PORT, 18080))),
+  captureZygoteWaitMs: Math.max(5000, num(process.env.DOCK_CAPTURE_ZYGOTE_WAIT_MS, 90000)),
+  capturePollMs: Math.max(200, num(process.env.DOCK_CAPTURE_POLL_MS, 500)),
 };
 
 module.exports = config;

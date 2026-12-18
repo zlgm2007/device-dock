@@ -8,7 +8,7 @@
     "start": "node dock-control/server.js",
     "demo": "DOCK_DEMO=1 node dock-control/server.js",
     "check": "node scripts/check-env.js",
-    "test": "node tests/smoke.mjs && node tests/stream.mjs && node tests/watchdog.mjs && node tests/network.mjs"
+    "test": "node tests/smoke.mjs && node tests/stream.mjs && node tests/watchdog.mjs && node tests/network.mjs && node tests/capture.mjs"
   },
   "engines": {
     "node": ">=20"
