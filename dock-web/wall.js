@@ -3,6 +3,7 @@
 // 在线设备的实时流因此不会被切断重连；多台设备可同屏平铺观看并各自占用/控制。
 
 import { bindWallGestures } from './wall-gesture.js';
+import { ScrcpyPlayer, isWebCodecsSupported } from './scrcpy-player.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const OFFLINE_FORCE_RECONNECT_MS = 30000; // 离线超过 30s（服务端会话可能已超时关闭）恢复时强制重连
@@ -124,6 +125,7 @@ export class DeviceWall {
       <div class="phone-frame">
         <div class="phone-island" aria-hidden="true"></div>
         <div class="screen-box">
+          <canvas class="stream-canvas" hidden></canvas>
           <img class="stream-img" alt="设备画面" draggable="false" />
           <div class="screen-placeholder">
             <div class="placeholder-icon">▢</div>
@@ -151,6 +153,7 @@ export class DeviceWall {
         batt: panel.querySelector('.panel-batt'),
         frame: panel.querySelector('.phone-frame'),
         box: panel.querySelector('.screen-box'),
+        canvas: panel.querySelector('.stream-canvas'),
         img: panel.querySelector('.stream-img'),
         placeholder: panel.querySelector('.screen-placeholder'),
         placeholderText: panel.querySelector('.placeholder-text'),
@@ -165,6 +168,8 @@ export class DeviceWall {
       streaming: false,
       failures: 0,
       preferPoll: false,
+      preferMjpeg: false,
+      scrcpyPlayer: null,
       needReconnect: false,
       offlineSince: 0,
       online: null,
@@ -234,26 +239,45 @@ export class DeviceWall {
       return;
     }
 
-    if (!dev.streamSupported || slot.preferPoll) {
+    if (!dev.streamSupported && !dev.scrcpySupported) {
+      els.mode.textContent = '截图轮询';
+      this.startPoll(slot);
+      return;
+    }
+    if (slot.preferPoll) {
       els.mode.textContent = '截图轮询';
       this.startPoll(slot);
       return;
     }
 
-    const fps = (this.state.health && this.state.health.stream && this.state.health.stream.fps) || 30;
-    els.mode.textContent = slot.streaming ? `实时 ${fps}fps` : slot.connecting ? '连接中…' : `实时 ${fps}fps`;
+    const useScrcpy = Boolean(dev.scrcpySupported && isWebCodecsSupported() && !slot.preferMjpeg);
+    const fps = useScrcpy
+      ? (this.state.health && this.state.health.scrcpy && this.state.health.scrcpy.fps) || 60
+      : (this.state.health && this.state.health.stream && this.state.health.stream.fps) || 30;
+    const prefix = useScrcpy ? 'scrcpy' : '实时';
+    els.mode.textContent = slot.streaming ? `${prefix} ${fps}fps` : slot.connecting ? '连接中…' : `${prefix} ${fps}fps`;
     if (!slot.streaming && !slot.connecting && !slot.timer) this.ensureStream(slot);
   }
 
-  // ---------- 实时流（MJPEG multipart，img 直显） ----------
+  // ---------- 实时流（优先 scrcpy WebCodecs，次选 MJPEG multipart） ----------
   ensureStream(slot) {
     const dev = this.deviceOf(slot.id);
     if (!dev || !dev.online || slot.destroyed) return;
     if (slot.streaming || slot.connecting || slot.timer) return;
-    if (!dev.streamSupported || slot.preferPoll) {
+    if (slot.preferPoll || (!dev.streamSupported && !dev.scrcpySupported)) {
       this.startPoll(slot);
       return;
     }
+    if (dev.scrcpySupported && isWebCodecsSupported() && !slot.preferMjpeg) {
+      this.ensureScrcpyStream(slot);
+      return;
+    }
+    if (!dev.streamSupported) {
+      this.startPoll(slot);
+      return;
+    }
+    slot.els.canvas.hidden = true;
+    slot.els.img.hidden = false;
     clearInterval(slot.watch);
     const token = ++slot.token;
     const img = slot.els.img;
@@ -305,7 +329,61 @@ export class DeviceWall {
     }, 250);
   }
 
-  scheduleReconnect(slot) {
+  ensureScrcpyStream(slot) {
+    const token = ++slot.token;
+    slot.connecting = true;
+    slot.needReconnect = false;
+    slot.els.img.hidden = true;
+    slot.els.canvas.hidden = false;
+    this.setPlaceholder(slot, '正在建立 scrcpy 低延迟通道…');
+
+    if (slot.scrcpyPlayer) {
+      slot.scrcpyPlayer.destroy();
+      slot.scrcpyPlayer = null;
+    }
+
+    const player = new ScrcpyPlayer({
+      deviceId: slot.id,
+      canvas: slot.els.canvas,
+      onFrame: () => {
+        if (token !== slot.token || slot.destroyed) return;
+        slot.connecting = false;
+        slot.streaming = true;
+        slot.failures = 0;
+        slot.needReconnect = false;
+        this.setPlaceholder(slot, null);
+      },
+      onStats: ({ fps }) => {
+        if (token !== slot.token || slot.destroyed) return;
+        slot.els.fps.textContent = `${fps} FPS`;
+      },
+      onError: () => {
+        /* handled by onClose */
+      },
+      onClose: () => {
+        if (token !== slot.token || slot.destroyed) return;
+        slot.connecting = false;
+        slot.streaming = false;
+        slot.needReconnect = true;
+        if (slot.scrcpyPlayer === player) slot.scrcpyPlayer = null;
+        this.scheduleReconnect(slot, true);
+      },
+    });
+    slot.scrcpyPlayer = player;
+    player.start();
+  }
+
+  sendTouch(id, action, pointerId, x, y) {
+    const slot = this.slots.get(id);
+    const dev = this.deviceOf(id);
+    if (!slot || !dev || !this.mine(dev)) return false;
+    if (!slot.scrcpyPlayer || !slot.scrcpyPlayer.connected) return false;
+    const leaseId = this.state.leases.get(id);
+    if (!leaseId) return false;
+    return slot.scrcpyPlayer.sendJson({ type: 'touch', action, pointerId, x, y, leaseId });
+  }
+
+  scheduleReconnect(slot, isScrcpy = false) {
     if (slot.destroyed || slot.timer) return;
     const dev = this.deviceOf(slot.id);
     if (!dev || !dev.online) {
@@ -313,6 +391,13 @@ export class DeviceWall {
       return;
     }
     slot.failures += 1;
+    if (isScrcpy && slot.failures >= 3) {
+      slot.preferMjpeg = true;
+      slot.failures = 0;
+      this.toast(`${slot.label} scrcpy 通道不可用，已切换为 MJPEG 实时流`, 'error');
+      this.ensureStream(slot);
+      return;
+    }
     if (slot.failures >= 4) {
       slot.preferPoll = true;
       this.toast(`${slot.label} 实时流不可用，已切换为截图轮询`, 'error');
@@ -339,6 +424,10 @@ export class DeviceWall {
     slot.connecting = false;
     slot.streaming = false;
     slot.needReconnect = false;
+    if (slot.scrcpyPlayer) {
+      slot.scrcpyPlayer.destroy();
+      slot.scrcpyPlayer = null;
+    }
     const img = slot.els.img;
     img.onload = null;
     img.onerror = null;
@@ -346,7 +435,7 @@ export class DeviceWall {
     slot.timer = setTimeout(() => {
       slot.timer = null;
       const dev = this.deviceOf(slot.id);
-      if (dev && dev.online && !slot.preferPoll && dev.streamSupported) this.ensureStream(slot);
+      if (dev && dev.online && !slot.preferPoll && (dev.streamSupported || dev.scrcpySupported)) this.ensureStream(slot);
     }, 150);
   }
 
@@ -361,6 +450,8 @@ export class DeviceWall {
     slot.watch = null;
     slot.connecting = false;
     slot.streaming = false;
+    slot.els.canvas.hidden = true;
+    slot.els.img.hidden = false;
     const img = slot.els.img;
     img.onload = null;
     img.onerror = null;
@@ -435,6 +526,10 @@ export class DeviceWall {
     slot.token += 1;
     clearTimeout(slot.timer);
     clearInterval(slot.watch);
+    if (slot.scrcpyPlayer) {
+      slot.scrcpyPlayer.destroy();
+      slot.scrcpyPlayer = null;
+    }
     const img = slot.els.img;
     img.onload = null;
     img.onerror = null;

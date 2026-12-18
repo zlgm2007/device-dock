@@ -10,6 +10,9 @@ const { DemoProvider } = require('./demo-provider');
 const { DevicePool } = require('./pool');
 const { createApi, sendJson } = require('./api');
 const { StreamHub } = require('./stream');
+const { ScrcpyHub } = require('./scrcpy-session');
+const { acceptWebSocket } = require('./ws');
+const { validateAction } = require('./actions');
 const { startAdbWatchdog } = require('./adb-watchdog');
 const { NetCapture } = require('./net-capture');
 const { LogBook, createLogger } = require('./logbook');
@@ -66,6 +69,13 @@ async function buildContext({ logger = console } = {}) {
           adb.supportsStream
             ? `screenrecord + ffmpeg → MJPEG · ${config.streamFps}fps · ${config.streamWidth}px 宽`
             : 'ffmpeg 不可用或已禁用，使用截图轮询（较慢）'
+        }`,
+      );
+      logger.log(
+        `[dock] scrcpy 低延迟通道: ${
+          adb.supportsScrcpy
+            ? `就绪 (v${adb.scrcpyVersion}) · ${adb.scrcpyServer}`
+            : '未找到 scrcpy-server（可 brew install scrcpy 或设置 DOCK_SCRCPY_SERVER），将使用回退方案'
         }`,
       );
     }
@@ -128,6 +138,9 @@ async function main() {
     },
   });
   const hub = new StreamHub({ pool, config, logger });
+  const scrcpyHub = new ScrcpyHub({ pool, config, logger });
+  const adbProv = providers.find((p) => p.name === 'adb');
+  if (adbProv && adbProv.setScrcpyHub) adbProv.setScrcpyHub(scrcpyHub);
   const handleApi = createApi({ pool, providers, config, hub, logbook, capture });
 
   const server = http.createServer((req, res) => {
@@ -143,6 +156,73 @@ async function main() {
       return;
     }
     serveStatic(req, res, url.pathname);
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    let url;
+    try {
+      url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    const m = /^\/api\/devices\/([^/]+)\/ws$/.exec(url.pathname);
+    if (!m) {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const deviceId = decodeURIComponent(m[1]);
+    let dev;
+    let provider;
+    try {
+      dev = pool.requireOnline(deviceId);
+      provider = pool.providerOf(dev);
+    } catch (err) {
+      socket.write(`HTTP/1.1 ${err.status || 409} Conflict\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+      return;
+    }
+    if (!provider.supportsScrcpy) {
+      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const ws = acceptWebSocket(req, socket, head);
+    if (!ws) return;
+    const session = scrcpyHub.open({
+      deviceId,
+      adb: provider.adb,
+      serverPath: provider.scrcpyServer,
+      version: provider.scrcpyVersion,
+      ws,
+    });
+
+    ws.on('text', async (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+      try {
+        if (msg.type === 'touch') {
+          pool.authorize(deviceId, msg.leaseId);
+          const sw = dev.props ? dev.props.width : 0;
+          const sh = dev.props ? dev.props.height : 0;
+          session.injectTouch(Number(msg.action), BigInt(msg.pointerId ?? 1), Number(msg.x), Number(msg.y), sw, sh);
+          return;
+        }
+        const action = validateAction(msg, dev);
+        const result = await pool.action(deviceId, action, msg.leaseId);
+        if (msg.reqId !== undefined) ws.sendText(JSON.stringify({ type: 'ack', reqId: msg.reqId, ok: true, result }));
+      } catch (err) {
+        if (msg.reqId !== undefined) {
+          ws.sendText(JSON.stringify({ type: 'ack', reqId: msg.reqId, ok: false, error: err.message }));
+        }
+      }
+    });
   });
 
   server.on('error', (err) => {
@@ -167,6 +247,7 @@ async function main() {
     shuttingDown = true;
     logger.log('[dock] 正在退出…');
     watchdog?.stop();
+    scrcpyHub.stopAll();
     hub.stopAll();
     pool.stop();
     Promise.resolve(capture.stopAll())

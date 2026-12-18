@@ -8,6 +8,7 @@ const { execFileSync } = require('node:child_process');
 const config = require('../dock-control/config');
 const { AdbProvider, findAdb } = require('../dock-control/adb-provider');
 const { findFfmpeg } = require('../dock-control/stream');
+const { findScrcpyServer, detectScrcpyVersion } = require('../dock-control/scrcpy-protocol');
 const { findOpenssl } = require('../dock-control/cert-authority');
 const { findMitmdump } = require('../dock-control/mitm');
 
@@ -55,6 +56,17 @@ async function main() {
   const ffmpeg = findFfmpeg(config.ffmpegPath);
   console.log(`ffmpeg     : ${ffmpeg || '未找到（实时画面将退回截图轮询，较慢）'}`);
   console.log(`实时画面   : ${config.streamEnabled && ffmpeg ? `可用（MJPEG ${config.streamFps}fps · ${config.streamWidth}px 宽）` : '不可用'}`);
+  const scrcpyServer = config.scrcpyEnabled !== false ? findScrcpyServer(config.scrcpyServerPath) : null;
+  const scrcpyVer = scrcpyServer ? detectScrcpyVersion(scrcpyServer) : null;
+  console.log(
+    `scrcpy     : ${
+      config.scrcpyEnabled === false
+        ? '已关闭 (DOCK_SCRCPY=0)'
+        : scrcpyServer
+          ? `就绪 (v${scrcpyVer}) · ${scrcpyServer}`
+          : '未找到 scrcpy-server（可 brew install scrcpy 或设置 DOCK_SCRCPY_SERVER）'
+    }`,
+  );
   const openssl = findOpenssl(config.opensslPath);
   console.log(`openssl    : ${openssl || '未找到（手机网络抓包仅能记录域名，HTTPS 解密不可用）'}`);
   console.log(`网络抓包   : ${config.netEnabled ? (openssl ? `可用（手机代理 127.0.0.1:${config.netDevicePort}）` : '仅记录域名') : '已关闭 (DOCK_NET=0)'}`);

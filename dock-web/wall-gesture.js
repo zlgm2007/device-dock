@@ -19,6 +19,12 @@ export function bindWallGestures(wall, wallEl) {
       /* ignore */
     }
     const rect = box.getBoundingClientRect();
+    const dev = wall.deviceOf(id);
+    const w = (dev && dev.props && dev.props.width) || 1080;
+    const h = (dev && dev.props && dev.props.height) || 2340;
+    const sx = Math.round(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * w);
+    const sy = Math.round(Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) * h);
+    const realtimeTouch = wall.sendTouch ? wall.sendTouch(id, 0, e.pointerId, sx, sy) : false;
     wall.drags.set(e.pointerId, {
       id,
       box,
@@ -27,6 +33,8 @@ export function bindWallGestures(wall, wallEl) {
       y: e.clientY,
       t: performance.now(),
       line: null,
+      realtimeTouch,
+      lastMoveAt: 0,
     });
     wall.actions.onSelect(id);
   });
@@ -34,6 +42,18 @@ export function bindWallGestures(wall, wallEl) {
   wallEl.addEventListener('pointermove', (e) => {
     const d = wall.drags.get(e.pointerId);
     if (!d) return;
+    if (d.realtimeTouch && wall.sendTouch) {
+      const now = performance.now();
+      if (now - d.lastMoveAt >= 16) {
+        d.lastMoveAt = now;
+        const dev = wall.deviceOf(d.id);
+        const w = (dev && dev.props && dev.props.width) || 1080;
+        const h = (dev && dev.props && dev.props.height) || 2340;
+        const mx = Math.round(Math.min(1, Math.max(0, (e.clientX - d.rect.left) / d.rect.width)) * w);
+        const my = Math.round(Math.min(1, Math.max(0, (e.clientY - d.rect.top) / d.rect.height)) * h);
+        wall.sendTouch(d.id, 2, e.pointerId, mx, my);
+      }
+    }
     const dist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
     if (dist < 10) return;
     const layer = d.box.querySelector('.ripple-layer');
@@ -75,6 +95,10 @@ export function bindWallGestures(wall, wallEl) {
     const p1 = toDev(d.x, d.y);
     const p2 = toDev(e.clientX, e.clientY);
     wall.ripple(box, e.clientX - rect.left, e.clientY - rect.top);
+    if (d.realtimeTouch && wall.sendTouch) {
+      wall.sendTouch(d.id, 1, e.pointerId, p2.x, p2.y);
+      return;
+    }
     if (dist < 8 && dt < 700) {
       wall.actions.onGesture(d.id, { type: 'tap', x: p1.x, y: p1.y });
     } else {
@@ -92,6 +116,14 @@ export function bindWallGestures(wall, wallEl) {
   wallEl.addEventListener('pointercancel', (e) => {
     const d = wall.drags.get(e.pointerId);
     if (!d) return;
+    if (d.realtimeTouch && wall.sendTouch) {
+      const dev = wall.deviceOf(d.id);
+      const w = (dev && dev.props && dev.props.width) || 1080;
+      const h = (dev && dev.props && dev.props.height) || 2340;
+      const cx = Math.round(Math.min(1, Math.max(0, (e.clientX - d.rect.left) / d.rect.width)) * w);
+      const cy = Math.round(Math.min(1, Math.max(0, (e.clientY - d.rect.top) / d.rect.height)) * h);
+      wall.sendTouch(d.id, 1, e.pointerId, cx, cy);
+    }
     if (d.line) d.line.remove();
     wall.drags.delete(e.pointerId);
   });

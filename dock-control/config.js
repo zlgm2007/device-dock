@@ -43,7 +43,13 @@ const config = {
   leaseTtlSec: Math.max(30, num(process.env.DOCK_LEASE_TTL_SEC, 600)),
   webDir: path.join(ROOT, 'dock-web'),
 
-  // 实时画面：adb screenrecord(H.264) → ffmpeg → MJPEG 推流；失败/关闭时退回截图轮询
+  // 实时画面：优先 scrcpy-server (H.264 → WebSocket → WebCodecs)，次选 screenrecord → ffmpeg → MJPEG，兜底截图轮询
+  scrcpyEnabled: process.env.DOCK_SCRCPY !== '0',
+  scrcpyServerPath: process.env.DOCK_SCRCPY_SERVER || '',
+  scrcpyMaxSize: Math.min(1920, Math.max(360, num(process.env.DOCK_SCRCPY_MAX_SIZE, 960))),
+  scrcpyBitrate: Math.max(500000, num(process.env.DOCK_SCRCPY_BITRATE, 4000000)),
+  scrcpyMaxFps: Math.min(120, Math.max(10, num(process.env.DOCK_SCRCPY_FPS, 60))),
+
   ffmpegPath: process.env.DOCK_FFMPEG || '',
   streamEnabled: process.env.DOCK_STREAM !== '0',
   streamFps: Math.min(60, Math.max(5, num(process.env.DOCK_STREAM_FPS, 30))),

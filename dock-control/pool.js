@@ -304,6 +304,7 @@ class DevicePool {
       rawState: dev.rawState,
       online: dev.state === 'online',
       streamSupported: Boolean(provider && provider.supportsStream),
+      scrcpySupported: Boolean(provider && provider.supportsScrcpy),
       props: dev.props,
       lastError: dev.lastError,
       firstSeenAt: dev.firstSeenAt,
@@ -394,7 +395,7 @@ class DevicePool {
     const started = performance.now();
     const detail = describeAction(action);
     try {
-      const result = await provider.action(deviceId, action);
+      const result = await provider.action(deviceId, action, dev);
       const ms = Math.max(1, Math.round(performance.now() - started));
       dev.metrics.actionMs = ms;
       dev.metrics.actions += 1;
