@@ -73,6 +73,13 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
         fps: config.streamFps,
         maxSessions: config.streamMaxSessions,
       },
+      scrcpy: {
+        enabled: Boolean(adb && adb.supportsScrcpy),
+        server: adb ? adb.scrcpyServer : null,
+        version: adb ? adb.scrcpyVersion : null,
+        maxSize: config.scrcpyMaxSize,
+        fps: config.scrcpyMaxFps,
+      },
       net: capture
         ? {
             enabled: capture.enabled,

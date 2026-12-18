@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const { escapeInputText } = require('./actions');
 const { findFfmpeg } = require('./stream');
+const { findScrcpyServer, detectScrcpyVersion } = require('./scrcpy-protocol');
 
 /** Locate an adb binary: explicit config → env → common SDK locations → PATH. */
 function findAdb(explicit) {
@@ -170,6 +171,9 @@ class AdbProvider {
     this.ffmpeg = null;
     this.streamConfig = null;
     this.streamReady = false;
+    this.scrcpyServer = null;
+    this.scrcpyVersion = null;
+    this.scrcpyHub = null;
   }
 
   get available() {
@@ -180,12 +184,27 @@ class AdbProvider {
     return Boolean(this.streamReady && this.adb && this.ffmpeg);
   }
 
-  /** Enable screenrecord → ffmpeg live streaming when ffmpeg is available. */
+  get supportsScrcpy() {
+    return Boolean(this.scrcpyServer && this.adb);
+  }
+
+  setScrcpyHub(hub) {
+    this.scrcpyHub = hub;
+  }
+
+  /** Enable screenrecord → ffmpeg live streaming and scrcpy-server when available. */
   initStream(config) {
     this.streamConfig = config;
     this.ffmpeg = config && config.streamEnabled ? findFfmpeg(config.ffmpegPath) : null;
     this.streamReady = Boolean(this.ffmpeg);
-    return this.supportsStream;
+    if (config && config.scrcpyEnabled !== false) {
+      this.scrcpyServer = findScrcpyServer(config.scrcpyServerPath);
+      this.scrcpyVersion = this.scrcpyServer ? detectScrcpyVersion(this.scrcpyServer) : null;
+    } else {
+      this.scrcpyServer = null;
+      this.scrcpyVersion = null;
+    }
+    return this.supportsStream || this.supportsScrcpy;
   }
 
   createStreamSpec(device) {
@@ -268,9 +287,9 @@ class AdbProvider {
     };
   }
 
-  async action(serial, action) {
+  async action(serial, action, device = null) {
     try {
-      return await this.runAction(serial, action);
+      return await this.runAction(serial, action, device);
     } catch (err) {
       if (action.type !== 'reset' && /INJECT_EVENTS|SecurityException/i.test(err.message || '')) {
         const wrapped = new Error(
@@ -284,7 +303,29 @@ class AdbProvider {
     }
   }
 
-  async runAction(serial, action) {
+  async runAction(serial, action, device = null) {
+    const session = this.scrcpyHub ? this.scrcpyHub.getSession(serial) : null;
+    if (session && session.controlReady) {
+      const sw = device && device.props ? device.props.width : 0;
+      const sh = device && device.props ? device.props.height : 0;
+      if (action.type === 'tap') {
+        const ms = await session.injectTap(action.x, action.y, sw, sh);
+        if (ms !== null) return ms;
+      } else if (action.type === 'swipe') {
+        const ms = await session.injectSwipe(action.x1, action.y1, action.x2, action.y2, action.duration, sw, sh);
+        if (ms !== null) return ms;
+      } else if (action.type === 'key') {
+        const ms = session.injectKey(action.code);
+        if (ms !== null) return ms;
+      } else if (action.type === 'text') {
+        const ms = session.injectText(action.text);
+        if (ms !== null) return ms;
+      } else if (action.type === 'reset' && action.mode === 'home') {
+        const ms = session.injectKey(3);
+        if (ms !== null) return ms;
+      }
+    }
+
     const shell = (args) => runText(this.adb, ['-s', serial, 'shell', ...args], 10000);
 
     switch (action.type) {
