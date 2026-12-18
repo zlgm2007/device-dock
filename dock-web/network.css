@@ -123,6 +123,16 @@
   display: flex; flex-direction: column; gap: 4px;
   font-size: 10.5px; cursor: default;
 }
+.net-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.net-d-heading { color: var(--text-faint); font-size: 10px; letter-spacing: 0.04em; }
+.net-copy {
+  flex: none; padding: 2px 8px; border-radius: 5px;
+  border: 1px solid var(--border); background: rgba(56, 189, 248, 0.08);
+  color: var(--text-dim); font: inherit; font-size: 10px; line-height: 1.5;
+  cursor: pointer; transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+.net-copy:hover { color: var(--text); border-color: var(--accent); background: rgba(56, 189, 248, 0.16); }
+.net-copy:active { transform: translateY(0.5px); }
 .net-d-row { display: flex; gap: 6px; align-items: baseline; }
 .net-d-row span { flex: none; width: 70px; color: var(--text-faint); }
 .net-d-row code { flex: 1; min-width: 0; background: transparent; color: var(--text-dim); word-break: break-all; font-size: 10px; padding: 0; }

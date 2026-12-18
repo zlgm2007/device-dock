@@ -89,12 +89,58 @@ function detailHtml(e) {
   if (e.contentType) row('Content-Type', e.contentType);
   if (e.note) row('说明', e.note);
   return `<div class="net-detail">
+    <div class="net-detail-head">
+      <span class="net-d-heading">详情</span>
+      <button type="button" class="net-copy" title="复制该条请求的完整信息">复制信息</button>
+    </div>
     ${rows.join('')}
     ${headersBlock('请求头', e.reqHeaders)}
     ${bodyBlock('请求正文（预览）', e.reqPreview)}
     ${headersBlock('响应头', e.resHeaders)}
     ${bodyBlock('响应正文（预览）', e.resPreview)}
   </div>`;
+}
+
+/** 将一条网络记录格式化为可粘贴的纯文本（供「复制信息」使用） */
+export function entryToText(e) {
+  if (!e) return '';
+  const lines = [];
+  const add = (k, v) => {
+    if (v !== undefined && v !== null && v !== '') lines.push(`${k}: ${v}`);
+  };
+  const addHeaders = (title, headers) => {
+    const entries = Object.entries(headers || {});
+    if (!entries.length) return;
+    lines.push('', `${title}:`);
+    for (const [k, v] of entries) lines.push(`  ${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
+  };
+  const addBody = (title, text) => {
+    if (!text) return;
+    lines.push('', `${title}:`, String(text));
+  };
+
+  add('时间', e.ts ? new Date(e.ts).toLocaleString('zh-CN', { hour12: false }) : '');
+  add('方法', e.method);
+  add('URL', e.url || (e.host ? `${e.scheme || 'https'}://${e.host}${e.path || '/'}` : ''));
+  add('主机', e.host);
+  add('端口', e.port);
+  if (e.path) add('路径', e.path);
+  add(
+    '状态',
+    e.status != null ? `${e.status} ${e.statusText || ''}`.trim() : e.error ? `失败：${e.error}` : '未解密（隧道）',
+  );
+  add('类型', kindLabel(e));
+  if (e.app && e.app.package) add('前台 App', e.app.package);
+  add('耗时', `${e.durationMs ?? 0}ms`);
+  add('流量', `上行 ${fmtBytes(e.reqBytes)} / 下行 ${fmtBytes(e.resBytes)}`);
+  if (e.contentType) add('Content-Type', e.contentType);
+  if (e.error) add('错误', e.error);
+  if (e.note) add('说明', e.note);
+  addHeaders('请求头', e.reqHeaders);
+  addBody('请求正文（预览）', e.reqPreview);
+  addHeaders('响应头', e.resHeaders);
+  addBody('响应正文（预览）', e.resPreview);
+  return lines.join('\n');
 }
 
 function itemHtml(e, expanded) {

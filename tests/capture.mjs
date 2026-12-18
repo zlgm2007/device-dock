@@ -104,9 +104,14 @@ async function testCertStore() {
     assert.ok(regex.test('www.xiaohongshu.com'));
     assert.ok(regex.test('edith.xiaohongshu.com'));
     assert.ok(regex.test('xiaohongshu.com'));
+    // mitmproxy 12 allow_hosts 实际用 host:port 做 re.search，带端口必须能匹配
+    assert.ok(regex.test('www.xiaohongshu.com:443'));
+    assert.ok(regex.test('edith.xiaohongshu.com:443'));
+    assert.ok(regex.test('xiaohongshu.com:443'));
     assert.ok(!regex.test('example.com'));
     assert.ok(!regex.test('evilxiaohongshu.com'));
-    ok('mitmproxy 专用 CA 文件（cert+key）与域名白名单正则正确');
+    assert.ok(!regex.test('www.xiaohongshu.com.evil.com:443'));
+    ok('mitmproxy 专用 CA 文件（cert+key）与域名白名单正则正确（含 host:port 匹配）');
 
     assert.throws(() => certs.get('not-exist'), /未知抓包配置/);
     ok('未知 appId 被拒绝');

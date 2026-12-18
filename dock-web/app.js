@@ -1,5 +1,5 @@
 import { renderAll, renderHealth, renderAudit, renderLogs, canControlDevice, fmtTime } from './render.js';
-import { renderNetwork } from './network.js';
+import { renderNetwork, entryToText } from './network.js';
 import { createNetClient } from './net-client.js';
 import { DeviceWall } from './wall.js';
 
@@ -83,6 +83,35 @@ function toast(message, kind = '', ms = 2600) {
   el.textContent = message;
   root.appendChild(el);
   setTimeout(() => el.remove(), ms);
+}
+
+/** 复制文本到剪贴板：优先 Clipboard API，非安全上下文退回 execCommand */
+async function copyText(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through */
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function renderUi() {
@@ -308,6 +337,17 @@ function bindEvents() {
     renderNetwork(state);
   });
   $('net-list').addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('.net-copy');
+    if (copyBtn) {
+      const item = copyBtn.closest('[data-net-id]');
+      const id = Number(item && item.dataset.netId);
+      const entry = state.net.entries.find((x) => x.id === id);
+      if (!entry) return;
+      copyText(entryToText(entry)).then((ok) => {
+        toast(ok ? `已复制 ${entry.method || ''} ${entry.host || ''}`.trim() : '复制失败，请手动选择文本', ok ? 'ok' : 'error');
+      });
+      return;
+    }
     const item = e.target.closest('[data-net-id]');
     if (!item) return;
     const id = Number(item.dataset.netId);

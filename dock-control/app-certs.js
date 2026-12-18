@@ -215,12 +215,17 @@ class CertStore {
     return `${crt}\n${key}\n`;
   }
 
-  /** 域名白名单 → mitmproxy allow_hosts 正则（仅匹配这些域名才做 TLS 解密） */
+  /**
+   * 域名白名单 → mitmproxy allow_hosts 正则（仅匹配这些域名才做 TLS 解密）。
+   * 注意：mitmproxy 12 的 allow_hosts 是对 `host:port`（如 www.xiaohongshu.com:443）
+   * 做 re.search；正则末尾必须允许可选的 `:port`，否则带端口的 hostname 匹配不上，
+   * 所有 CONNECT 都会被拒（501），addon 收不到任何流量。
+   */
   allowHostsRegex(appId) {
     const { meta } = this.get(appId);
     const domains = (meta.domains || []).map((d) => String(d).replace(/^\*\./, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     if (!domains.length) return '(?!)';
-    return `(^|\\.)(${domains.join('|')})$`;
+    return `(^|\\.)(${domains.join('|')})(:\\d+)?$`;
   }
 }
 
