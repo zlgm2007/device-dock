@@ -7,6 +7,10 @@ const WS_MSG = {
   STATS: 0x03,
 };
 
+const FIRST_FRAME_TIMEOUT_MS = 15000;
+const HW_PROBE_TIMEOUT_MS = 1600;
+const MAX_DECODE_QUEUE = 24;
+
 export function isWebCodecsSupported() {
   return typeof window !== 'undefined' && typeof window.VideoDecoder === 'function' && typeof window.EncodedVideoChunk === 'function';
 }
@@ -53,6 +57,16 @@ export class ScrcpyPlayer {
     this.hasKeyFrame = false;
     this.firstFrameEmitted = false;
     this.destroyed = false;
+    this.closeNotified = false;
+    this.failed = false;
+
+    // 解码器策略：优先硬件解码（多路并发时省 CPU），硬件无输出/报错自动切软件解码。
+    this.decoderMode = 'hardware';
+    this.decoderGen = 0;
+    this.decoderProduced = false;
+    this.hwProbeTimer = null;
+    this.watchdog = null;
+    this.lastKeyData = null;
   }
 
   get connected() {
@@ -82,41 +96,142 @@ export class ScrcpyPlayer {
     };
 
     ws.onclose = (ev) => {
-      if (!this.destroyed) this.onClose?.(ev);
+      if (!this.destroyed) this.notifyClose(ev);
     };
+
+    // 连接/握手/首帧总超时：避免解码器无输出时画面永远停在「正在建立…」
+    this.watchdog = setTimeout(() => {
+      this.watchdog = null;
+      if (!this.destroyed && !this.firstFrameEmitted) this.fail(new Error('等待 scrcpy 首帧超时'));
+    }, FIRST_FRAME_TIMEOUT_MS);
   }
 
-  ensureDecoder(codec) {
-    if (this.decoder && this.decoder.state !== 'closed' && this.codec === codec) return;
+  clearWatchdog() {
+    if (this.watchdog) {
+      clearTimeout(this.watchdog);
+      this.watchdog = null;
+    }
+  }
+
+  clearHwProbe() {
+    if (this.hwProbeTimer) {
+      clearTimeout(this.hwProbeTimer);
+      this.hwProbeTimer = null;
+    }
+  }
+
+  notifyClose(ev) {
+    if (this.closeNotified) return;
+    this.closeNotified = true;
+    this.clearWatchdog();
+    this.clearHwProbe();
+    this.onClose?.(ev);
+  }
+
+  fail(err) {
+    if (this.destroyed || this.failed) return;
+    this.failed = true;
+    this.clearWatchdog();
+    this.clearHwProbe();
+    this.closeDecoder();
+    const error = err instanceof Error ? err : new Error(String(err?.message || 'scrcpy 通道异常'));
+    this.onError?.(error);
+    try {
+      if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) this.ws.close();
+    } catch {
+      /* ignore */
+    }
+    this.notifyClose({ code: 1006, reason: error.message });
+  }
+
+  ensureDecoder(codec, force = false) {
+    if (!force && this.decoder && this.decoder.state !== 'closed' && this.codec === codec) return;
     this.closeDecoder();
     this.codec = codec;
     this.hasKeyFrame = false;
-    this.decoder = new VideoDecoder({
-      output: (frame) => {
-        if (this.destroyed) {
+    this.decoderProduced = false;
+    const gen = ++this.decoderGen;
+    const hardware = this.decoderMode === 'hardware';
+    let dec;
+    try {
+      dec = new VideoDecoder({
+        output: (frame) => {
+          if (this.destroyed || gen !== this.decoderGen) {
+            frame.close();
+            return;
+          }
+          if (!this.decoderProduced) {
+            this.decoderProduced = true;
+            this.clearHwProbe();
+          }
+          if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) {
+            this.canvas.width = frame.displayWidth;
+            this.canvas.height = frame.displayHeight;
+          }
+          this.ctx.drawImage(frame, 0, 0, this.canvas.width, this.canvas.height);
           frame.close();
-          return;
-        }
-        if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) {
-          this.canvas.width = frame.displayWidth;
-          this.canvas.height = frame.displayHeight;
-        }
-        this.ctx.drawImage(frame, 0, 0, this.canvas.width, this.canvas.height);
-        frame.close();
-        if (!this.firstFrameEmitted) {
-          this.firstFrameEmitted = true;
-          this.onFrame?.();
-        }
-      },
-      error: (err) => {
-        if (!this.destroyed) this.onError?.(err);
-      },
-    });
-    this.decoder.configure({
-      codec,
-      optimizeForLatency: true,
-      hardwareAcceleration: 'prefer-hardware',
-    });
+          if (!this.firstFrameEmitted) {
+            this.firstFrameEmitted = true;
+            this.clearWatchdog();
+            this.onFrame?.();
+          }
+        },
+        error: (err) => {
+          if (this.destroyed || gen !== this.decoderGen) return;
+          this.handleDecoderError(err);
+        },
+      });
+      dec.configure({
+        codec,
+        optimizeForLatency: true,
+        hardwareAcceleration: hardware ? 'prefer-hardware' : 'prefer-software',
+      });
+      this.decoder = dec;
+    } catch (err) {
+      if (hardware) {
+        this.decoderMode = 'software';
+        this.ensureDecoder(codec, true);
+      } else {
+        this.fail(err);
+      }
+    }
+  }
+
+  handleDecoderError(err) {
+    if (this.destroyed || this.failed) return;
+    if (this.decoderMode === 'hardware') {
+      // 部分浏览器/多路并发下硬件解码器不可用（甚至不触发 output/error），切软件解码兜底
+      this.useSoftwareDecoder();
+      return;
+    }
+    this.fail(err || new Error('视频解码失败'));
+  }
+
+  useSoftwareDecoder() {
+    if (this.destroyed || this.failed || this.decoderMode === 'software') return;
+    this.decoderMode = 'software';
+    this.clearHwProbe();
+    this.closeDecoder();
+    this.decoderProduced = false;
+    this.hasKeyFrame = false;
+    if (!this.codec) return; // 等 codec config 到达后再建解码器
+    this.ensureDecoder(this.codec, true);
+    if (this.lastKeyData) {
+      // 无需等服务端重发：用缓存的 SPS/PPS + 最近关键帧立即恢复解码
+      this.decodePacket({ isKeyFrame: true, tsMs: this.lastKeyData.tsMs, payload: this.lastKeyData.payload });
+    } else {
+      this.requestKeyFrame();
+    }
+  }
+
+  requestKeyFrame() {
+    if (!this.connected) return false;
+    try {
+      this.ws.send(JSON.stringify({ type: 'reset-video' }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   handleBinary(bytes) {
@@ -155,36 +270,52 @@ export class ScrcpyPlayer {
         return;
       }
 
-      if (!this.decoder || this.decoder.state === 'closed') {
-        this.ensureDecoder(this.codec || 'avc1.42E01E');
-      }
-      if (!isKey && !this.hasKeyFrame) return;
+      if (isKey) this.lastKeyData = { tsMs, payload: new Uint8Array(payload) };
+      this.decodePacket({ isKeyFrame: isKey, tsMs, payload });
+    }
+  }
 
-      let chunkData = payload;
-      if (isKey) {
-        this.hasKeyFrame = true;
-        if (this.spsPps) chunkData = concatBytes(this.spsPps, payload);
-      }
+  decodePacket({ isKeyFrame, tsMs, payload }) {
+    if (this.destroyed || this.failed) return;
+    if (!this.decoder || this.decoder.state === 'closed') {
+      this.ensureDecoder(this.codec || 'avc1.42E01E');
+    }
+    if (!this.decoder || this.decoder.state === 'closed') return;
+    if (!isKeyFrame && !this.hasKeyFrame) return;
 
-      // H.264 P 帧强依赖前一帧：绝不能只丢单个 P 帧而继续解码后续 P 帧（否则必现花屏/绿块）。
-      // 仅在解码队列严重积压时整体放弃当前 GOP，等待下一个 IDR 关键帧恢复。
-      if (!isKey && this.decoder.decodeQueueSize > 24) {
-        this.hasKeyFrame = false;
-        return;
+    let chunkData = payload;
+    if (isKeyFrame) {
+      this.hasKeyFrame = true;
+      if (this.spsPps) chunkData = concatBytes(this.spsPps, payload);
+      // 硬件解码探针：喂入关键帧后若迟迟没有解码输出，自动切软件解码
+      if (this.decoderMode === 'hardware' && !this.decoderProduced && !this.hwProbeTimer) {
+        const gen = this.decoderGen;
+        this.hwProbeTimer = setTimeout(() => {
+          this.hwProbeTimer = null;
+          if (this.destroyed || this.failed || gen !== this.decoderGen || this.decoderProduced) return;
+          this.useSoftwareDecoder();
+        }, HW_PROBE_TIMEOUT_MS);
       }
+    }
 
-      try {
-        this.decoder.decode(
-          new EncodedVideoChunk({
-            type: isKey ? 'key' : 'delta',
-            timestamp: tsMs * 1000,
-            data: chunkData,
-          }),
-        );
-      } catch (err) {
-        if (!isKey) this.hasKeyFrame = false;
-        this.onError?.(err);
-      }
+    // H.264 P 帧强依赖前一帧：绝不能只丢单个 P 帧而继续解码后续 P 帧（否则必现花屏/绿块）。
+    // 仅在解码队列严重积压时整体放弃当前 GOP，等待下一个 IDR 关键帧恢复。
+    if (!isKeyFrame && this.decoder.decodeQueueSize > MAX_DECODE_QUEUE) {
+      this.hasKeyFrame = false;
+      return;
+    }
+
+    try {
+      this.decoder.decode(
+        new EncodedVideoChunk({
+          type: isKeyFrame ? 'key' : 'delta',
+          timestamp: tsMs * 1000,
+          data: chunkData,
+        }),
+      );
+    } catch (err) {
+      this.hasKeyFrame = false;
+      this.handleDecoderError(err);
     }
   }
 
@@ -195,6 +326,8 @@ export class ScrcpyPlayer {
   }
 
   closeDecoder() {
+    this.decoderGen += 1;
+    this.clearHwProbe();
     if (this.decoder) {
       try {
         if (this.decoder.state !== 'closed') this.decoder.close();
@@ -208,6 +341,8 @@ export class ScrcpyPlayer {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearWatchdog();
+    this.clearHwProbe();
     this.closeDecoder();
     if (this.ws) {
       try {

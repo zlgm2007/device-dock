@@ -92,7 +92,7 @@ class StreamSession {
 
     res.on('close', () => this.stop());
     res.on('error', () => this.stop());
-    this.pool.updateStream(this.deviceId, { fps: 0, kb: 0, active: true });
+    this.pool.updateStream(this.deviceId, { fps: 0, kb: 0, active: true, channel: 'mjpeg' });
     this.logger.log(`[stream] ${this.deviceId} 实时流会话开始（${this.spec.width}×${this.spec.height}）`);
     this.spawnPipeline();
   }
@@ -128,7 +128,7 @@ class StreamSession {
           String(SCREENRECORD_LIMIT_SEC),
           '-',
         ],
-        { stdio: ['ignore', 'pipe', 'pipe'] },
+        { stdio: ['ignore', 'pipe', 'pipe'], env: spec.env || process.env },
       );
       ff = spawn(
         spec.ffmpeg,
@@ -268,7 +268,7 @@ class StreamSession {
     clearTimeout(this.restartTimer);
     this.restartTimer = null;
     this.killPipeline();
-    this.pool.updateStream(this.deviceId, { fps: 0, kb: this.lastFrameKb, active: true });
+    this.pool.updateStream(this.deviceId, { fps: 0, kb: this.lastFrameKb, active: true, channel: 'mjpeg' });
     const now = Date.now();
     if (!this.waitLogAt || now - this.waitLogAt > 15000) {
       this.waitLogAt = now;
@@ -299,7 +299,13 @@ class StreamSession {
   async captureSeed(gen) {
     if (gen !== this.gen || this.stopped || this.waiting) return;
     try {
-      const png = await runBinary(this.spec.adb, ['-s', this.spec.serial, 'exec-out', 'screencap', '-p'], 6000);
+      const png = await runBinary(
+        this.spec.adb,
+        ['-s', this.spec.serial, 'exec-out', 'screencap', '-p'],
+        6000,
+        null,
+        this.spec.env || process.env,
+      );
       if (this.stopped || gen !== this.gen || this.framesSinceSpawn > 0) return;
       const jpeg = await pngToJpeg(this.spec.ffmpeg, png, this.spec);
       if (!jpeg || this.stopped || gen !== this.gen || this.framesSinceSpawn > 0) return;
@@ -332,10 +338,11 @@ class StreamSession {
       return;
     }
     const frame = this.queue.shift();
-    // 节拍推进：源低速/停顿较久后回到当前时间起步，避免积攒时间预算后连发；
-    // 正常成簇到达时保留节拍位置，后续帧按 minInterval 均匀补发。
-    if (!this.nextDueAt || now - this.nextDueAt > this.minInterval) this.nextDueAt = now + this.minInterval;
-    else this.nextDueAt += this.minInterval;
+    // 节拍推进：只有「按原定节拍提前 ≤2ms」才保留节拍表（now < nextDueAt）；
+    // 一旦已到点或迟到（now >= nextDueAt），就以当前发出时刻重新起算下一拍，
+    // 避免上一帧迟到 20 多毫秒、下一帧却只隔几毫秒连发塞给浏览器。
+    if (this.nextDueAt && now < this.nextDueAt) this.nextDueAt += this.minInterval;
+    else this.nextDueAt = now + this.minInterval;
     this.lastFrameAt = now;
     this.emitFrame(frame);
     if (this.queue.length) this.scheduleDrain(this.nextDueAt - now);
@@ -374,7 +381,7 @@ class StreamSession {
     if (this.stopped) return;
     const fps = this.framesInWindow;
     this.framesInWindow = 0;
-    this.pool.updateStream(this.deviceId, { fps, kb: this.lastFrameKb, active: true });
+    this.pool.updateStream(this.deviceId, { fps, kb: this.lastFrameKb, active: true, channel: 'mjpeg' });
   }
 
   stop() {
@@ -387,7 +394,7 @@ class StreamSession {
     clearInterval(this.healthTimer);
     clearTimeout(this.restartTimer);
     this.killPipeline();
-    this.pool.updateStream(this.deviceId, { fps: 0, kb: this.lastFrameKb, active: false });
+    this.pool.updateStream(this.deviceId, { fps: 0, kb: this.lastFrameKb, active: false, channel: 'mjpeg' });
     try {
       if (!this.res.writableEnded) this.res.end();
     } catch {

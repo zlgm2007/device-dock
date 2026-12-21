@@ -224,3 +224,7 @@ __marimo__/
 
 # DeviceDock 运行时数据（服务自动生成：state.json 租约/别名、audit.jsonl 审计日志、certs/ 抓包 CA 证书与私钥）
 /data/
+
+/soft/
+# DeviceDock runtime logs
+/logs/

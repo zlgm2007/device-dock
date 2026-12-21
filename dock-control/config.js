@@ -37,6 +37,19 @@ const config = {
   host: process.env.DOCK_HOST || '127.0.0.1',
   port: num(process.env.DOCK_PORT, 8787),
   adbPath: process.env.DOCK_ADB || '',
+  // adb 授权身份：system（本机 ~/.android/adbkey）| vendor（内置厂家公钥，默认“包工头”）|
+  // vendor:<slug>（data/adb-vendors.json 中登记的其它厂家公钥）| custom
+  // 未设置 DOCK_ADB_PROFILE 时沿用 data/settings.json 中页面选择并持久化的值
+  adbProfile: process.env.DOCK_ADB_PROFILE || '',
+  adbKeyHome: process.env.DOCK_ADB_KEY_HOME || '~/.android-bgt',
+  // 额外厂家公钥清单（相对 dataDir 或绝对路径）；不存在时只用内置“包工头”厂家
+  adbVendorsFile: process.env.DOCK_ADB_VENDORS_FILE || '',
+  adbVendorLabel: process.env.DOCK_ADB_VENDOR_LABEL || '包工头',
+  adbVendorDescription: process.env.DOCK_ADB_VENDOR_DESCRIPTION || '',
+  adbManaged: process.env.DOCK_ADB_MANAGED !== '0',
+  // 启动门控：默认先启动服务，等用户在页面选择 adb 授权身份并点击扫描后再发现设备；
+  // DOCK_STARTUP_GATE=0 恢复启动即自动扫描（测试与无人值守场景）。
+  startupGate: process.env.DOCK_STARTUP_GATE !== '0',
   demo: process.env.DOCK_DEMO === '1',
   dataDir: process.env.DOCK_DATA_DIR ? path.resolve(ROOT, process.env.DOCK_DATA_DIR) : path.join(ROOT, 'data'),
   pollMs: Math.max(500, num(process.env.DOCK_POLL_MS, 2000)),
@@ -49,7 +62,15 @@ const config = {
   scrcpyMaxSize: Math.min(1920, Math.max(360, num(process.env.DOCK_SCRCPY_MAX_SIZE, 960))),
   scrcpyBitrate: Math.max(500000, num(process.env.DOCK_SCRCPY_BITRATE, 4000000)),
   scrcpyMaxFps: Math.min(120, Math.max(10, num(process.env.DOCK_SCRCPY_FPS, 60))),
+  // 默认不传 video_codec_options：Android 9 三星等老设备设备侧命令行长度受限（≥299 字节会 SIGABRT），
+  // 把预算留给协议参数更稳妥；关键帧由控制通道 RESET_VIDEO 在新观看端加入时按需请求。
+  // 新设备可显式开启，如 DOCK_SCRCPY_CODEC_OPTIONS=i-frame-interval=1（超预算时自动忽略并告警）。
+  scrcpyCodecOptions: process.env.DOCK_SCRCPY_CODEC_OPTIONS || '',
 
+  // 截图调度（机池低频预览 / 单机兜底截图）：多台 adb screencap 并发会互相饿死，
+  // 全局限制同时截图的设备数，并缓存最近成功帧供短时间内的重复请求直接复用。
+  screenshotConcurrency: Math.max(1, Math.min(8, num(process.env.DOCK_SHOT_CONCURRENCY, 4))),
+  screenshotCacheMs: Math.max(500, num(process.env.DOCK_SHOT_CACHE_MS, 5000)),
   ffmpegPath: process.env.DOCK_FFMPEG || '',
   streamEnabled: process.env.DOCK_STREAM !== '0',
   streamFps: Math.min(60, Math.max(5, num(process.env.DOCK_STREAM_FPS, 30))),

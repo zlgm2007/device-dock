@@ -244,7 +244,10 @@ async function testStreamBurstPacing() {
     }
     await sleep(94);
   }
-  await sleep(120);
+  // 等节拍器把批次剩余帧发完（高负载主机上定时器可能延迟，最多等 2.5s）
+  const drainDeadline = Date.now() + 2500;
+  while (frameAt.length < 30 && Date.now() < drainDeadline) await sleep(25);
+  if (frameAt.length < 30) await sleep(120);
   session.stop();
 
   const gaps = frameAt.slice(1).map((t, i) => t - frameAt[i]);

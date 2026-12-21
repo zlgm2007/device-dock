@@ -72,9 +72,9 @@ class JpegFramer {
   }
 }
 
-function runBinary(file, args, timeout = 6000, input = null) {
+function runBinary(file, args, timeout = 6000, input = null, env = process.env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], env });
     const out = [];
     const err = [];
     let done = false;

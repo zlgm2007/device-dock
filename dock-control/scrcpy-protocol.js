@@ -15,6 +15,7 @@ const SCRCPY_CONTROL = {
   INJECT_TOUCH_EVENT: 2,
   INJECT_SCROLL_EVENT: 3,
   SET_SCREEN_POWER_MODE: 10,
+  RESET_VIDEO: 17,
 };
 
 const TOUCH_ACTION = {
@@ -158,6 +159,19 @@ class ScrcpyVideoParser extends EventEmitter {
       if (this.stage === 'packet_header') {
         if (this.buf.length < 12) return;
         const ptsAndFlags = this.buf.readBigUInt64BE(0);
+        // scrcpy v5+：bit63 为 session meta（编码器重置/尺寸变化时重发），12 字节头部内携带 width/height，
+        // 而非普通视频包（普通包 bit63 恒为 0，故不会与 pts/packet size 混淆）。
+        if (this.majorVersion >= 5 && (ptsAndFlags & (1n << 63n)) !== 0n) {
+          const w = Number(ptsAndFlags & 0xffffffffn);
+          const h = this.buf.readUInt32BE(8);
+          this.buf = this.buf.subarray(12);
+          if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
+            this.width = w;
+            this.height = h;
+            this.emit('meta', { deviceName: this.deviceName, codecId: this.codecId, width: w, height: h });
+          }
+          continue;
+        }
         const size = this.buf.readUInt32BE(8);
         if (size > 16 * 1024 * 1024) {
           this.emit('error', new Error(`scrcpy packet too large: ${size}`));
@@ -222,6 +236,11 @@ function encodeScreenPower(mode) {
   return Buffer.from([SCRCPY_CONTROL.SET_SCREEN_POWER_MODE, mode & 0xff]);
 }
 
+/** Encode scrcpy RESET_VIDEO (1 byte): 重启设备端采集/编码器，立即产出新的 config + 关键帧。 */
+function encodeResetVideo() {
+  return Buffer.from([SCRCPY_CONTROL.RESET_VIDEO]);
+}
+
 /** Encode browser WebSocket binary frame for video meta. */
 function encodeWsMeta({ width, height, codecId }) {
   const buf = Buffer.allocUnsafe(9);
@@ -265,6 +284,7 @@ module.exports = {
   encodeText,
   encodeTouch,
   encodeScreenPower,
+  encodeResetVideo,
   encodeWsMeta,
   encodeWsVideo,
   encodeWsStats,

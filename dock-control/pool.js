@@ -38,6 +38,15 @@ class DevicePool {
     this.refreshing = null;
     // 设备从离线恢复上线时的回调（如：清理手机侧残留抓包代理）
     this.onDeviceOnline = null;
+    // 截图调度：多台 adb screencap 并发会互相饿死（USB/adb 传输被挤占，实测 3~4 台并发即超时），
+    // 用全局并发闸门 + 单设备在途合并 + 最近成功帧缓存/失败回退旧帧，保证机池预览不被拖垮。
+    this.shotMaxConcurrent = Math.max(1, Number(config.screenshotConcurrency) || 3);
+    this.shotCacheTtlMs = Math.max(500, Number(config.screenshotCacheMs) || 5000);
+    this.shotActive = 0;
+    this.shotWaiters = [];
+    this.shotInflight = new Map();
+    this.shotCache = new Map();
+    this.shotGen = new Map();
 
     fs.mkdirSync(config.dataDir, { recursive: true });
     this.stateFile = path.join(config.dataDir, 'state.json');
@@ -163,6 +172,7 @@ class DevicePool {
               streamFps: 0,
               streamKb: 0,
               streamActive: false,
+              streamChannel: null,
             },
           };
           this.devices.set(item.serial, dev);
@@ -177,6 +187,7 @@ class DevicePool {
         dev.rawState = item.state;
         const prevState = dev.state;
         dev.state = item.state === 'device' ? 'online' : item.state === 'unauthorized' ? 'unauthorized' : 'offline';
+        if (dev.state !== 'online' && prevState === 'online') this.invalidateShot(item.serial);
 
         if (dev.state === 'online') {
           dev.lastSeenAt = now;
@@ -233,6 +244,7 @@ class DevicePool {
       dev.state = 'offline';
       dev.rawState = 'missing';
       if (wasOnline) {
+        this.invalidateShot(serial);
         this.audit('device.state', { deviceId: serial, detail: 'online → offline', ok: false });
         this.logger.warn(`[pool] 设备掉线 ${dev.label}（${serial}）：adb 列表中连续缺失`);
       }
@@ -284,12 +296,19 @@ class DevicePool {
     return Boolean(dev && dev.state === 'online');
   }
 
-  updateStream(deviceId, { fps = 0, kb = 0, active = false } = {}) {
+  updateStream(deviceId, { fps = 0, kb = 0, active = false, channel = null } = {}) {
     const dev = this.devices.get(deviceId);
     if (!dev) return;
     dev.metrics.streamFps = fps;
     dev.metrics.streamKb = kb;
     dev.metrics.streamActive = Boolean(active);
+    // 画面通道：'scrcpy'（WebSocket + WebCodecs）或 'mjpeg'（兜底实时流）；
+    // 停止时仅当关闭的会话正是当前通道才清空，避免降级切换时误清另一条通道。
+    if (active) {
+      if (channel) dev.metrics.streamChannel = channel;
+    } else if (!channel || dev.metrics.streamChannel === channel) {
+      dev.metrics.streamChannel = null;
+    }
   }
 
   serialize(dev) {
@@ -364,6 +383,18 @@ class DevicePool {
     return { released: true };
   }
 
+  /** 释放全部设备租约（切换 adb 授权身份 / 服务停止时使用）。 */
+  clearLeases(reason = '批量释放') {
+    let count = 0;
+    for (const [deviceId, lease] of [...this.leases.entries()]) {
+      this.leases.delete(deviceId);
+      this.audit('lease.released', { deviceId, actor: lease.holder, detail: reason });
+      count += 1;
+    }
+    if (count) this.saveState();
+    return count;
+  }
+
   authorize(deviceId, leaseId) {
     const existing = this.activeLease(deviceId);
     if (!existing) throw new HttpError(409, '设备空闲，请先申请占用');
@@ -371,20 +402,84 @@ class DevicePool {
     return existing;
   }
 
-  async screenshot(deviceId) {
+  acquireShotSlot() {
+    if (this.shotActive < this.shotMaxConcurrent) {
+      this.shotActive += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => this.shotWaiters.push(resolve));
+  }
+
+  releaseShotSlot() {
+    const next = this.shotWaiters.shift();
+    if (next) {
+      // 队列中的等待者直接继承名额，shotActive 不变
+      next();
+      return;
+    }
+    this.shotActive = Math.max(0, this.shotActive - 1);
+  }
+
+  /** 设备画面可能已变化（控制动作/重置）或设备下线时，丢弃缓存的截图。 */
+  invalidateShot(deviceId) {
+    this.shotCache.delete(deviceId);
+    this.shotGen.set(deviceId, (this.shotGen.get(deviceId) || 0) + 1);
+  }
+
+  async screenshot(deviceId, options = {}) {
     const dev = this.requireOnline(deviceId);
-    const provider = this.providerOf(dev);
+    const preview = Boolean(options.preview);
+    const now = Date.now();
+    const cached = this.shotCache.get(deviceId);
+    if (cached && cached.preview === preview && now - cached.at <= this.shotCacheTtlMs) {
+      return { ...cached.shot, cached: true, stale: false, ageMs: now - cached.at };
+    }
+    const pending = this.shotInflight.get(deviceId);
+    if (pending && pending.preview === preview) return pending.promise;
+    const promise = this.captureScreenshot(deviceId, dev, preview).finally(() => {
+      if (this.shotInflight.get(deviceId) === entry) this.shotInflight.delete(deviceId);
+    });
+    const entry = { preview, promise };
+    this.shotInflight.set(deviceId, entry);
+    return promise;
+  }
+
+  async captureScreenshot(deviceId, dev, preview = false) {
+    const gen = this.shotGen.get(deviceId) || 0;
+    await this.acquireShotSlot();
     const started = performance.now();
     try {
-      const shot = await provider.screenshot(deviceId);
+      // 排队期间设备可能已离线/切换 provider，取最新状态再截
+      const curDev = this.requireOnline(deviceId);
+      const curProvider = this.providerOf(curDev);
+      const shot = await curProvider.screenshot(deviceId, { preview, props: curDev.props });
       const ms = Math.max(1, Math.round(performance.now() - started));
-      dev.metrics.screenshotMs = ms;
-      dev.metrics.screenshots += 1;
-      dev.lastError = null;
-      return { ...shot, captureMs: ms };
+      curDev.metrics.screenshotMs = ms;
+      curDev.metrics.screenshots += 1;
+      curDev.lastError = null;
+      const result = { ...shot, captureMs: ms };
+      if ((this.shotGen.get(deviceId) || 0) === gen) {
+        this.shotCache.set(deviceId, { shot: result, at: Date.now(), preview });
+      }
+      return result;
     } catch (err) {
       dev.lastError = err.message;
+      // 已有成功帧时优先回退旧帧（预览不中断），仅首次就失败才向调用方报错
+      const stale = this.shotCache.get(deviceId);
+      if (stale && stale.preview === preview) {
+        return {
+          ...stale.shot,
+          captureMs: stale.shot.captureMs,
+          cached: true,
+          stale: true,
+          ageMs: Date.now() - stale.at,
+          error: err.message,
+        };
+      }
+      if (err instanceof HttpError) throw err;
       throw new HttpError(502, `截屏失败：${err.message}`);
+    } finally {
+      this.releaseShotSlot();
     }
   }
 
@@ -394,8 +489,10 @@ class DevicePool {
     const provider = this.providerOf(dev);
     const started = performance.now();
     const detail = describeAction(action);
+    this.invalidateShot(deviceId);
     try {
       const result = await provider.action(deviceId, action, dev);
+      this.invalidateShot(deviceId);
       const ms = Math.max(1, Math.round(performance.now() - started));
       dev.metrics.actionMs = ms;
       dev.metrics.actions += 1;
@@ -408,6 +505,7 @@ class DevicePool {
       });
       return { ok: true, detail: result.detail || detail, durationMs: ms, action };
     } catch (err) {
+      this.invalidateShot(deviceId);
       const ms = Math.max(1, Math.round(performance.now() - started));
       this.audit(`control.${action.type}`, {
         deviceId,

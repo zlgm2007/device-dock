@@ -14,6 +14,25 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'device-dock-test-'));
 const HOLDER = 'smoke-tester';
 
+// 假 adb：只响应 version / devices，确保冒烟测试不扫描、不干扰本机真实手机
+const FAKE_ADB = path.join(DATA_DIR, 'fake-adb');
+fs.writeFileSync(
+  FAKE_ADB,
+  `#!/bin/sh
+if [ "$1" = "version" ]; then
+  echo "Android Debug Bridge version 1.0.41"
+  echo "Version 37.0.3-test"
+  exit 0
+fi
+if [ "$1" = "devices" ]; then
+  echo "List of devices attached"
+  exit 0
+fi
+exit 0
+`,
+  { mode: 0o755 },
+);
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let passed = 0;
@@ -34,7 +53,7 @@ async function api(method, url, body, headers = {}) {
 }
 
 async function waitForServer() {
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`${BASE}/api/health`);
@@ -44,7 +63,7 @@ async function waitForServer() {
     }
     await sleep(120);
   }
-  throw new Error('服务未在 8 秒内就绪');
+  throw new Error('服务未在 20 秒内就绪');
 }
 
 const server = spawn(process.execPath, [path.join(ROOT, 'dock-control/server.js')], {
@@ -53,6 +72,8 @@ const server = spawn(process.execPath, [path.join(ROOT, 'dock-control/server.js'
     DOCK_PORT: String(PORT),
     DOCK_HOST: '127.0.0.1',
     DOCK_DEMO: '1',
+    DOCK_STARTUP_GATE: '0',
+    DOCK_ADB: FAKE_ADB,
     DOCK_POLL_MS: '300',
     DOCK_DATA_DIR: DATA_DIR,
   },

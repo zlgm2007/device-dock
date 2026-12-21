@@ -92,6 +92,54 @@ code { font-family: var(--mono); font-size: 11px; color: var(--accent); backgrou
 .tele-pill b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .tele-adb { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 
+/* 顶栏 adb 授权身份选择器 */
+.adb-wrap { position: relative; }
+.adb-toggle {
+  cursor: pointer; font-family: inherit; line-height: 1;
+  transition: border-color .15s, background .15s;
+}
+.adb-toggle:hover { border-color: var(--border-strong); background: #131f30; }
+.adb-toggle > span:last-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.adb-popover { left: 0; right: auto; width: 344px; }
+.adb-options { display: flex; flex-direction: column; gap: 6px; }
+.adb-option {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 8px 9px; border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(20, 32, 49, 0.55);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.adb-option:hover { border-color: var(--border-strong); }
+.adb-option.selected { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.08); }
+.adb-option.disabled { opacity: 0.5; cursor: not-allowed; }
+.adb-option input[type='radio'] {
+  margin: 2px 0 0; width: 13px; height: 13px; padding: 0; flex: none;
+  border: none; background: transparent; box-shadow: none; accent-color: #38bdf8;
+}
+.adb-option-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.adb-option-name { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); }
+.adb-option-tag {
+  font-size: 9px; font-weight: 600; padding: 1px 5px; border-radius: 99px;
+  color: #7dd3fc; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.adb-option-desc { font-size: 10.5px; color: var(--text-dim); line-height: 1.4; }
+.adb-option-meta {
+  font-size: 10px; color: var(--text-faint); line-height: 1.4;
+  word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.adb-state {
+  margin-top: 8px; padding: 7px 9px; border-radius: 9px;
+  font-size: 11px; line-height: 1.5; color: var(--text-dim);
+  background: rgba(8, 13, 22, 0.55); border: 1px solid var(--border);
+}
+.adb-state.ok { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.25); }
+.adb-state.warn { color: #fcd34d; border-color: rgba(251, 191, 36, 0.3); background: rgba(251, 191, 36, 0.06); }
+.adb-state b { color: var(--text); font-weight: 600; }
+.adb-actions { display: flex; gap: 6px; margin-top: 9px; }
+.adb-actions .btn { flex: 1; }
+.adb-popover .hint { margin-top: 8px; }
+
 .studio-controls { display: flex; align-items: center; gap: 10px; flex: none; }
 
 .seg-group {
@@ -588,3 +636,67 @@ input:focus { border-color: rgba(56, 189, 248, 0.65); box-shadow: 0 0 0 3px rgba
   .inspector { border-left: none; border-top: 1px solid var(--border); }
   .wall-stage { --phone-h: min(62vh, 480px) !important; }
 }
+
+/* ---------- 启动门控（先选 adb 身份再扫描设备） ---------- */
+.startup-gate {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 340px;
+  padding: 28px 16px;
+}
+.startup-card {
+  width: min(600px, 100%);
+  padding: 24px 24px 20px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(20, 31, 49, 0.94) 0%, rgba(13, 20, 33, 0.97) 100%);
+  box-shadow: 0 24px 60px rgba(2, 6, 14, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.startup-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.startup-step {
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 22, 0.55);
+}
+.startup-step.active { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.12); }
+.startup-step-arrow { opacity: 0.5; }
+.startup-card h2 { margin: 0 0 8px; font-size: 18px; font-weight: 700; letter-spacing: 0.01em; }
+.startup-desc { margin: 0 0 16px; font-size: 12px; line-height: 1.65; color: var(--text-dim); }
+.gate-profiles { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.gate-profile {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(8, 13, 22, 0.5);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.gate-profile:hover { border-color: var(--border-strong); background: rgba(13, 22, 36, 0.72); }
+.gate-profile.selected { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.08); }
+.gate-profile.disabled { opacity: 0.55; cursor: not-allowed; }
+.gate-profile input { margin: 3px 0 0; accent-color: var(--accent); }
+.gate-profile-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.gate-profile-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.gate-profile-kind { font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 99px; color: #93c5fd; border: 1px solid rgba(147, 197, 253, 0.3); background: rgba(147, 197, 253, 0.08); }
+.gate-profile-tag { font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 99px; color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.1); }
+.gate-profile-desc { font-size: 11px; color: var(--text-dim); line-height: 1.5; }
+.gate-profile-meta { font-size: 10px; color: var(--text-faint); font-family: var(--mono); word-break: break-all; }
+.gate-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.gate-actions .btn { padding: 9px 16px; font-size: 12.5px; }
+.gate-status { margin-top: 12px; min-height: 18px; font-size: 11px; line-height: 1.55; color: var(--text-faint); }
+.gate-status.warn { color: var(--amber); }
+.gate-status.error { color: var(--red); }
+.gate-status.ok { color: var(--green); }

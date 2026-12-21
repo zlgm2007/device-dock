@@ -100,12 +100,24 @@
       "online": true,
       "streamSupported": true,
       "props": {
-        "model": "24117RK2CC",
-        "brand": "Redmi",
-        "androidVersion": "16",
-        "sdk": "36",
-        "width": 1080,
-        "height": 2400,
+        "model": "SM-G9500",
+        "brand": "samsung",
+        "manufacturer": "samsung",
+        "androidVersion": "9",
+        "sdk": "28",
+        "width": 1080,                 // 逻辑分辨率（wm size override 优先）
+        "height": 1920,
+        "physicalWidth": 1080,         // 物理屏分辨率
+        "physicalHeight": 1920,
+        "sizeOverridden": false,       // true 表示 wm size 覆盖与物理屏不一致
+        "hardware": {
+          "soc": "msm8998",
+          "hardware": "qcom",
+          "cpuCores": 8,
+          "cpuMaxMhz": 2362,
+          "memTotalMb": 3349,
+          "density": 480
+        },
         "battery": { "level": 75, "charging": true }
       },
       "lastError": null,

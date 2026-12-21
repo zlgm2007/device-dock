@@ -1,18 +1,33 @@
-import { renderAll, renderHealth, renderAudit, renderLogs, canControlDevice, fmtTime } from './render.js';
+import { renderAll, renderAdbIdentity, renderAudit, renderLogs, canControlDevice, fmtTime, esc } from './render.js';
 import { renderNetwork, entryToText } from './network.js';
 import { createNetClient } from './net-client.js';
 import { DeviceWall } from './wall.js';
+import { SoloView } from './solo.js';
+import { isWebCodecsSupported } from './scrcpy-player.js';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   devices: [],
   selectedId: null,
+  soloId: null,
+  uiTab: 'control',
   filter: 'all',
   density: localStorage.getItem('dock-density') || 'md',
   leases: new Map(), // deviceId -> leaseId：每台设备独立租约，可同时占用多台
   warnedExpired: new Set(),
   health: null,
+  healthError: false,
+  // 启动门控：服务启动后先选 adb 授权身份，再扫描发现设备
+  scan: { started: true, gate: false, scannedAt: null },
+  // 顶栏 adb 授权身份选择器
+  adb: {
+    profiles: [],
+    activeId: null,
+    selected: null,
+    switching: false,
+    rescanning: false,
+  },
   audit: [],
   logs: [],
   logCursor: 0,
@@ -41,6 +56,7 @@ const state = {
 };
 
 let wall = null;
+let solo = null;
 
 // 手机网络面板逻辑（抓包下拉/轮询/开关/清空/导出）
 const netClient = createNetClient({
@@ -114,9 +130,156 @@ async function copyText(text) {
   }
 }
 
+function isMineDev(dev) {
+  return Boolean(dev && dev.lease && dev.lease.holder === state.holder && state.leases.get(dev.id) === dev.lease.id);
+}
+
+/** 切换右侧顶层 tab：设备控制 / 单机控制 / 手机网络 */
+function setInspTab(tab) {
+  if (!['control', 'solo', 'network'].includes(tab)) tab = 'control';
+  if (tab === 'solo' && solo && solo.mineDevices().length === 0) tab = 'control';
+  state.uiTab = tab;
+  document.querySelectorAll('.insp-tab').forEach((b) => b.classList.toggle('active', b.dataset.insp === tab));
+  document.querySelectorAll('.insp-pane').forEach((p) => p.classList.toggle('active', p.dataset.inspPane === tab));
+  if (tab === 'network') netClient.refreshNetwork(state.net.deviceId !== state.selectedId);
+  if (solo) solo.update();
+}
+
+/** 同步「单机控制」tab：仅当本浏览器占用着至少一台设备时显示；切走时 solo 流自动销毁释放 */
+function syncSolo() {
+  if (!solo) return;
+  const mine = solo.mineDevices();
+  const has = mine.length > 0;
+  const tabs = document.querySelector('.insp-tabs');
+  if (tabs) tabs.classList.toggle('has-solo', has);
+  if (!has && state.uiTab === 'solo') {
+    setInspTab('control');
+    return;
+  }
+  if (has && !mine.some((d) => d.id === state.soloId)) {
+    const prefer = mine.find((d) => d.id === state.selectedId) || mine[0];
+    state.soloId = prefer.id;
+  }
+  solo.update();
+}
+
 function renderUi() {
   renderAll(state);
   renderNetwork(state);
+  syncSolo();
+  renderStartupGate();
+}
+
+function scanPending() {
+  const s = state.scan || {};
+  return Boolean(s.gate && !s.started && !state.healthError);
+}
+
+let gateSig = '';
+/** 渲染启动门控：选择 adb 授权身份 → 扫描系统设备。仅在状态变化时重建 DOM，避免打断用户选择。 */
+function renderStartupGate() {
+  const gate = $('startup-gate');
+  if (!gate) return;
+  const show = scanPending();
+  gate.hidden = !show;
+  if (!show) {
+    gateSig = '';
+    return;
+  }
+  const a = state.adb || {};
+  const hAdb = state.health && state.health.adb;
+  const profiles = a.profiles && a.profiles.length ? a.profiles : hAdb && hAdb.profile ? [hAdb.profile] : [];
+  const activeId = a.activeId || (hAdb && hAdb.profile && hAdb.profile.id) || 'system';
+  const selected = a.selected || activeId;
+  const busy = Boolean(a.switching || a.rescanning);
+  const adbAvail = Boolean(hAdb && hAdb.available);
+  const demo = Boolean(state.health && state.health.demo);
+  const sig = JSON.stringify([
+    show,
+    busy,
+    selected,
+    activeId,
+    adbAvail,
+    demo,
+    profiles.map((p) => [p.id, p.kind, p.label, p.available, p.homeShort, p.keyFingerprint]),
+  ]);
+  if (sig === gateSig) return;
+  gateSig = sig;
+  const kindLabels = { system: '系统', vendor: '厂家公钥', custom: '自定义' };
+
+  const list = $('gate-profiles');
+  if (list) {
+    if (!profiles.length) {
+      list.innerHTML = '<div class="hint">正在读取 adb 授权身份…</div>';
+    } else {
+      list.innerHTML = profiles
+        .map((p) => {
+          const meta = [];
+          if (p.homeShort || p.home) meta.push(p.homeShort || p.home);
+          if (p.keyFingerprint) meta.push(`指纹 ${p.keyFingerprint}`);
+          if (p.keyComment) meta.push(p.keyComment);
+          if (!p.available && p.reason) meta.push(p.reason);
+          const disabled = !p.available || busy;
+          const isSel = selected === p.id;
+          return `<label class="gate-profile${isSel ? ' selected' : ''}${disabled ? ' disabled' : ''}">
+            <input type="radio" name="gate-profile" value="${esc(p.id)}" ${isSel ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+            <span class="gate-profile-main">
+              <span class="gate-profile-name">${esc(p.label)}${kindLabels[p.kind] ? `<span class="gate-profile-kind">${esc(kindLabels[p.kind])}</span>` : ''}${p.id === activeId ? '<span class="gate-profile-tag">当前</span>' : ''}</span>
+              <span class="gate-profile-desc">${esc(p.description || '')}</span>
+              <span class="gate-profile-meta">${esc(meta.join(' · '))}</span>
+            </span>
+          </label>`;
+        })
+        .join('');
+    }
+  }
+
+  const willSwitch = selected !== activeId;
+  const scanBtn = $('gate-scan-btn');
+  if (scanBtn) {
+    scanBtn.disabled = busy || (!adbAvail && !demo && !willSwitch);
+    scanBtn.textContent = a.switching
+      ? '切换身份中…'
+      : a.rescanning
+        ? '正在扫描…'
+        : willSwitch
+          ? '应用身份并扫描设备'
+          : '扫描系统设备';
+  }
+  const refreshBtn = $('gate-refresh-btn');
+  if (refreshBtn) refreshBtn.disabled = busy;
+
+  const status = $('gate-status');
+  if (status) {
+    status.className = 'gate-status';
+    if (a.switching) {
+      status.classList.add('warn');
+      status.textContent = '正在切换 adb 授权身份并重启 adb server，请稍候…';
+    } else if (a.rescanning) {
+      status.classList.add('warn');
+      status.textContent = '正在扫描 USB / 无线设备，发现后会自动建立 scrcpy 画面通道…';
+    } else if (!adbAvail && !demo) {
+      status.classList.add('warn');
+      status.textContent = (hAdb && hAdb.error) || 'adb 不可用，可设置 DOCK_ADB 后点击刷新重试。';
+    } else if (willSwitch) {
+      status.textContent = '将切换到所选身份，重启 adb server 后自动扫描设备。';
+    } else {
+      status.textContent = '将使用当前身份启动 adb server 并扫描设备；通信首选 scrcpy 低延迟通道。';
+    }
+  }
+}
+
+async function scanFromGate() {
+  if (state.adb.switching || state.adb.rescanning) return;
+  const selected = state.adb.selected || state.adb.activeId || 'system';
+  if (selected !== state.adb.activeId) return applyAdbProfile();
+  return rescanAdbDevices();
+}
+
+async function refreshGateInfo() {
+  if (state.adb.switching || state.adb.rescanning) return;
+  await Promise.all([refreshHealth(), refreshAdbProfiles()]);
+  if (scanPending()) toast('已刷新 adb 授权信息', 'ok', 1500);
 }
 
 // ---------- selection & lease ----------
@@ -124,6 +287,8 @@ function renderUi() {
 function selectDevice(id) {
   if (!id || !deviceOf(id) || state.selectedId === id) return;
   state.selectedId = id;
+  // 单机控制 tab 打开时，点击平铺墙上的另一台已占用设备 → 单机窗口跟随切换
+  if (state.uiTab === 'solo' && isMineDev(deviceOf(id))) state.soloId = id;
   if (state.net.deviceId !== id) netClient.resetNetForDevice(id);
   renderUi();
   wall.sync();
@@ -133,6 +298,7 @@ function selectDevice(id) {
 async function toggleLease(id) {
   const dev = deviceOf(id);
   if (!dev) return;
+  let acquired = false;
   try {
     if (state.leases.has(id)) {
       await api('POST', `/api/devices/${encodeURIComponent(id)}/release`, { leaseId: state.leases.get(id) });
@@ -142,12 +308,20 @@ async function toggleLease(id) {
       const res = await api('POST', `/api/devices/${encodeURIComponent(id)}/lease`, { holder: state.holder });
       state.leases.set(id, res.lease.id);
       state.warnedExpired.delete(id);
+      acquired = true;
       toast(`已占用 ${dev.label} · 租约至 ${fmtTime(res.lease.expiresAt)}`, 'ok');
     }
   } catch (err) {
     toast(err.message, 'error');
   }
   await refreshDevices();
+  if (acquired) {
+    // 申请占用成功：自动打开「单机控制」tab 并展示该设备的单台大画面窗口
+    state.soloId = id;
+    setInspTab('solo');
+  } else {
+    syncSolo();
+  }
   refreshAudit();
   netClient.refreshNetwork(true);
 }
@@ -208,6 +382,10 @@ async function refreshDevices() {
     if (!state.selectedId || !deviceOf(state.selectedId)) {
       state.selectedId = state.devices.length ? state.devices[0].id : null;
     }
+    if (!state.warnedNoWebCodecs && state.devices.some((d) => d.online && d.scrcpySupported) && !isWebCodecsSupported()) {
+      state.warnedNoWebCodecs = true;
+      toast('当前浏览器不支持 WebCodecs（VideoDecoder），无法启用 scrcpy WebSocket 通道，已回退 MJPEG；请使用新版 Chrome / Edge', 'error', 7000);
+    }
     if (state.net.deviceId !== state.selectedId) netClient.resetNetForDevice();
     renderUi();
     wall.sync();
@@ -244,13 +422,111 @@ async function refreshLogs() {
 }
 
 async function refreshHealth() {
+  const wasUnhealthy = state.healthError;
+  const wasBusy = Boolean(state.adb.switching || state.adb.rescanning);
+  const wasScanPending = Boolean(state.scan && state.scan.gate && !state.scan.started);
   try {
     const h = await api('GET', '/api/health');
     state.health = h;
-    renderHealth(h);
+    state.healthError = false;
+    if (h.adb && h.adb.profile) {
+      if (!state.adb.activeId) state.adb.activeId = h.adb.profile.id;
+      if (!state.adb.selected) state.adb.selected = h.adb.profile.id;
+      if (!state.adb.profiles.length) state.adb.profiles = [h.adb.profile];
+    }
+    if (h.scan) {
+      state.scan = {
+        started: Boolean(h.scan.started),
+        gate: Boolean(h.scan.gate),
+        scannedAt: h.scan.scannedAt || null,
+      };
+    }
+    if (h.adb && h.adb.switching) state.adb.switching = true;
+    else if (h.adb && !h.adb.switching) state.adb.switching = false;
+    renderAdbIdentity(state);
+    renderStartupGate();
     if (wall) wall.sync();
+    // 服务从异常恢复、扫描完成、或 adb 身份切换结束后，立即把降级中的 MJPEG/截图轮询切回 scrcpy 低延迟通道
+    const scanReady = wasScanPending && state.scan && state.scan.started;
+    if (wasUnhealthy || (wasBusy && !state.adb.switching) || scanReady) {
+      wall?.expediteRecovery();
+      solo?.expediteRecovery();
+    }
   } catch {
-    $('adb-status').innerHTML = '<span class="dot dot-warn"></span><span>服务连接中断</span>';
+    state.healthError = true;
+    renderAdbIdentity(state);
+  }
+}
+
+async function refreshAdbProfiles() {
+  try {
+    const data = await api('GET', '/api/adb/profiles');
+    state.adb.profiles = data.profiles || [];
+    state.adb.activeId = data.activeId || state.adb.activeId;
+    if (data.switching) state.adb.switching = true;
+    if (!state.adb.selected || !state.adb.profiles.some((p) => p.id === state.adb.selected)) {
+      state.adb.selected = state.adb.activeId;
+    }
+    gateSig = '';
+    renderAdbIdentity(state);
+    renderStartupGate();
+  } catch {
+    /* 保持已有列表，等待下次刷新 */
+  }
+}
+
+async function rescanAdbDevices() {
+  if (state.adb.switching || state.adb.rescanning) return;
+  state.adb.rescanning = true;
+  renderAdbIdentity(state);
+  try {
+    const res = await api('POST', '/api/adb/refresh');
+    const devices = res.devices || [];
+    const online = devices.filter((d) => d.online).length;
+    const unauth = devices.filter((d) => d.state === 'unauthorized').length;
+    toast(`已重新扫描 · ${online} 台在线${unauth ? ` · ${unauth} 台待授权` : ''}`, 'ok');
+    await Promise.all([refreshDevices(), refreshHealth()]);
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    state.adb.rescanning = false;
+    renderAdbIdentity(state);
+  }
+}
+
+async function applyAdbProfile() {
+  if (state.adb.switching || state.adb.rescanning) return;
+  const selected = state.adb.selected || state.adb.activeId || 'system';
+  if (selected === state.adb.activeId) {
+    return rescanAdbDevices();
+  }
+  const profile = state.adb.profiles.find((p) => p.id === selected) || null;
+  state.adb.switching = true;
+  renderAdbIdentity(state);
+  try {
+    const res = await api('POST', '/api/adb/profiles/select', {
+      id: selected,
+      ...(profile && profile.customHome ? { customHome: profile.customHome } : {}),
+    });
+    const active = res.active || {};
+    const devices = res.devices || [];
+    const online = devices.filter((d) => d.online).length;
+    const unauth = devices.filter((d) => d.state === 'unauthorized').length;
+    state.adb.activeId = active.id || selected;
+    state.adb.selected = state.adb.activeId;
+    state.devices = devices;
+    toast(
+      `已切换到 ${active.label || selected} · ${online} 台在线${unauth ? ` · ${unauth} 台待授权` : ''}`,
+      'ok',
+    );
+    $('adb-popover').hidden = true;
+    await Promise.all([refreshHealth(), refreshAdbProfiles(), refreshDevices(), refreshAudit(), refreshLogs()]);
+  } catch (err) {
+    toast(err.message, 'error');
+    await Promise.all([refreshHealth(), refreshAdbProfiles(), refreshDevices()]);
+  } finally {
+    state.adb.switching = false;
+    renderAdbIdentity(state);
   }
 }
 
@@ -289,8 +565,10 @@ function bindEvents() {
   // 无线连接弹层
   const popover = $('connect-popover');
   const toggleBtn = $('connect-toggle');
+  const adbPopover = $('adb-popover');
   toggleBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    adbPopover.hidden = true;
     popover.hidden = !popover.hidden;
     if (!popover.hidden) $('connect-input').focus();
   });
@@ -299,14 +577,53 @@ function bindEvents() {
     if (!popover.hidden) popover.hidden = true;
   });
 
-  // 右侧顶层 tab 切换：设备控制 / 手机网络（抓包面板独立，不影响底部运行日志）
+  // 顶栏 adb 授权身份选择器
+  $('adb-status').addEventListener('click', (e) => {
+    e.stopPropagation();
+    popover.hidden = true;
+    const willOpen = adbPopover.hidden;
+    adbPopover.hidden = !willOpen;
+    if (willOpen) {
+      state.adb.selected = state.adb.activeId;
+      renderAdbIdentity(state);
+      refreshAdbProfiles();
+    }
+  });
+  adbPopover.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', () => {
+    if (!adbPopover.hidden) adbPopover.hidden = true;
+  });
+  $('adb-options').addEventListener('change', (e) => {
+    if (e.target && e.target.name === 'adb-profile') {
+      state.adb.selected = e.target.value;
+      renderAdbIdentity(state);
+    }
+  });
+  $('adb-apply-btn').addEventListener('click', () => applyAdbProfile());
+  $('adb-rescan-btn').addEventListener('click', () => rescanAdbDevices());
+
+  // 启动门控：选择 adb 身份 → 扫描系统设备
+  const gateProfiles = $('gate-profiles');
+  if (gateProfiles) {
+    gateProfiles.addEventListener('change', (e) => {
+      if (e.target && e.target.name === 'gate-profile') {
+        state.adb.selected = e.target.value;
+        gateSig = '';
+        renderAdbIdentity(state);
+        renderStartupGate();
+      }
+    });
+  }
+  const gateScanBtn = $('gate-scan-btn');
+  if (gateScanBtn) gateScanBtn.addEventListener('click', () => scanFromGate());
+  const gateRefreshBtn = $('gate-refresh-btn');
+  if (gateRefreshBtn) gateRefreshBtn.addEventListener('click', () => refreshGateInfo());
+
+  // 右侧顶层 tab 切换：设备控制 / 单机控制 / 手机网络
   document.querySelector('.insp-tabs').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-insp]');
-    if (!btn) return;
-    const target = btn.dataset.insp;
-    document.querySelectorAll('.insp-tab').forEach((b) => b.classList.toggle('active', b === btn));
-    document.querySelectorAll('.insp-pane').forEach((p) => p.classList.toggle('active', p.dataset.inspPane === target));
-    if (target === 'network') netClient.refreshNetwork(state.net.deviceId !== state.selectedId);
+    if (!btn || btn.hidden) return;
+    setInspTab(btn.dataset.insp);
   });
 
   // 右侧底部标签页切换（设备信息 / 操作审计 / 运行日志）
@@ -429,10 +746,21 @@ async function init() {
     state,
     actions: { onSelect: selectDevice, onLease: toggleLease, onGesture: handleGesture },
     toast,
+    // 左侧机池统一低频截图预览：不为每台设备常驻 scrcpy/WebSocket，只把实时通道留给右侧被占用的单机
+    preview: true,
+  });
+  solo = new SoloView({
+    state,
+    toast,
+    onGesture: handleGesture,
+    onLease: toggleLease,
+    onSelect: selectDevice,
+    onAction: sendAction,
   });
   bindEvents();
   renderUi();
   await refreshHealth();
+  await refreshAdbProfiles();
   await netClient.refreshCerts();
   await refreshDevices();
   await refreshAudit();

@@ -32,9 +32,21 @@
         <div class="tele-pill" id="pool-lease-pill">
           <span>我占用 <b id="pool-mine-count">0</b></span>
         </div>
-        <div id="adb-status" class="tele-pill tele-adb" title="检测 adb 状态">
-          <span class="dot dot-muted"></span>
-          <span>检测 adb…</span>
+        <div class="adb-wrap">
+          <button type="button" id="adb-status" class="tele-pill tele-adb adb-toggle" title="adb 授权身份（点击切换/重新扫描）">
+            <span class="dot dot-muted"></span>
+            <span>检测 adb…</span>
+          </button>
+          <div id="adb-popover" class="connect-popover adb-popover" hidden>
+            <div class="popover-title">ADB 授权身份</div>
+            <div id="adb-options" class="adb-options"></div>
+            <div id="adb-state" class="adb-state"></div>
+            <div class="adb-actions">
+              <button type="button" id="adb-apply-btn" class="btn btn-primary btn-sm">应用并扫描</button>
+              <button type="button" id="adb-rescan-btn" class="btn btn-ghost btn-sm">仅重新扫描</button>
+            </div>
+            <div class="hint">选择 adb server 使用的授权密钥；切换会重启 adb 服务并重新扫描设备，现有画面流/抓包会话会断开后自动恢复。</div>
+          </div>
         </div>
       </div>
 
@@ -83,6 +95,26 @@
             <div class="wall-empty-title" id="wall-empty-title">暂无在线设备</div>
             <div class="hint" id="wall-empty-sub">用 USB 连接 Android 手机并开启「USB 调试」<br />或使用演示模式（<code>npm run demo</code>）</div>
           </div>
+          <!-- 启动门控：先选 adb 授权身份，再扫描发现设备 -->
+          <div id="startup-gate" class="startup-gate" hidden>
+            <section class="startup-card">
+              <div class="startup-steps">
+                <span class="startup-step active">1 · 选择 adb 授权身份</span>
+                <span class="startup-step-arrow">→</span>
+                <span class="startup-step">2 · 扫描系统发现设备</span>
+              </div>
+              <h2>准备扫描设备</h2>
+              <p class="startup-desc">
+                服务已启动，尚未读取设备列表。请先选择 adb server 使用的授权密钥，再扫描 USB / 无线设备；设备画面首选 scrcpy 低延迟通道，不会先走截图轮询。
+              </p>
+              <div id="gate-profiles" class="gate-profiles" role="radiogroup" aria-label="adb 授权身份"></div>
+              <div class="gate-actions">
+                <button type="button" id="gate-scan-btn" class="btn btn-primary">扫描系统设备</button>
+                <button type="button" id="gate-refresh-btn" class="btn btn-ghost">刷新 adb 信息</button>
+              </div>
+              <div id="gate-status" class="gate-status"></div>
+            </section>
+          </div>
         </div>
         <footer class="wall-statusbar">
           <span><b>单击</b>画面 = 点击</span>
@@ -98,6 +130,7 @@
         <!-- 右侧顶层切换：设备控制 / 手机网络（抓包独立成 tab，不占用底部日志区） -->
         <div class="insp-tabs" role="tablist">
           <button type="button" class="insp-tab active" data-insp="control" role="tab">设备控制</button>
+          <button type="button" class="insp-tab" id="solo-tab" data-insp="solo" role="tab" hidden>单机控制 <span id="solo-count" class="tab-count" hidden>0</span></button>
           <button type="button" class="insp-tab" data-insp="network" role="tab">手机网络 <span id="net-badge" class="tab-count" hidden>0</span></button>
         </div>
 
@@ -209,6 +242,48 @@
             <div id="log-list" class="log-list"><div class="log-empty">暂无运行日志</div></div>
           </div>
         </section>
+        </div>
+
+        <!-- 单机控制：占用成功后出现的单台设备大画面 + 直接操作窗口 -->
+        <div class="insp-pane" data-insp-pane="solo" id="solo-pane">
+          <section class="card solo-card">
+            <div class="solo-head">
+              <div class="solo-title-wrap">
+                <div class="solo-title-row">
+                  <span id="solo-dot" class="dot dot-muted"></span>
+                  <h2 id="solo-name">暂无占用中的设备</h2>
+                </div>
+                <div id="solo-meta" class="solo-meta">在「设备控制」中点击「申请占用」后显示</div>
+              </div>
+              <div class="solo-head-actions">
+                <span id="solo-lease-badge" class="pill pill-mine" hidden>我占用</span>
+                <button type="button" id="solo-release-btn" class="btn btn-ghost btn-sm" disabled>释放设备</button>
+              </div>
+            </div>
+            <div id="solo-chips" class="solo-chips" hidden></div>
+            <div class="solo-stage">
+              <div id="solo-wall" class="device-wall solo-wall"></div>
+              <div id="solo-empty" class="solo-empty">
+                <div class="solo-empty-title">暂无单机控制窗口</div>
+                <div class="hint">点击「申请占用」获取设备独占权限后，自动打开该设备的实时画面与操作窗口</div>
+              </div>
+            </div>
+            <div class="solo-controls">
+              <div class="solo-keys">
+                <button type="button" class="keybtn solo-key" data-solo-key="back" title="返回">返回</button>
+                <button type="button" class="keybtn solo-key" data-solo-key="home" title="主页">主页</button>
+                <button type="button" class="keybtn solo-key" data-solo-key="recents" title="多任务">多任务</button>
+                <button type="button" class="keybtn solo-key" data-solo-key="power" title="电源">电源</button>
+                <button type="button" class="keybtn solo-key" data-solo-key="volume_down" title="音量−">音量−</button>
+                <button type="button" class="keybtn solo-key" data-solo-key="volume_up" title="音量+">音量+</button>
+              </div>
+              <div class="text-row">
+                <input id="solo-text-input" placeholder="输入文字发送到该设备（回车发送）" maxlength="200" autocomplete="off" disabled />
+                <button type="button" id="solo-text-send" class="btn btn-primary btn-sm" disabled>发送</button>
+              </div>
+              <div id="solo-hint" class="hint">尚未占用设备</div>
+            </div>
+          </section>
         </div>
 
         <!-- 手机网络请求（独立 tab，整块空间用于抓包状态与请求列表） -->

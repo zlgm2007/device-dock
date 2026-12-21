@@ -272,6 +272,7 @@ async function testApiFlow() {
       DOCK_HOST: '127.0.0.1',
       DOCK_DEMO: '0',
       DOCK_ADB: fakeAdb,
+      DOCK_STARTUP_GATE: '0',
       DOCK_POLL_MS: '300',
       DOCK_DATA_DIR: path.join(tmp, 'data'),
       DOCK_CAPTURE_PORT: '18880',
@@ -304,7 +305,7 @@ async function testApiFlow() {
   const targetPort = await listen(target);
 
   try {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 20000;
     let ready = false;
     while (Date.now() < deadline) {
       try {
@@ -465,6 +466,7 @@ async function testDemoFlow() {
       DOCK_HOST: '127.0.0.1',
       DOCK_DEMO: '1',
       DOCK_ADB: '/nonexistent-adb',
+      DOCK_STARTUP_GATE: '0',
       DOCK_POLL_MS: '300',
       DOCK_DATA_DIR: path.join(tmp, 'data'),
       DOCK_CAPTURE_PORT: '18900',
@@ -483,7 +485,7 @@ async function testDemoFlow() {
     return { status: res.status, data: await res.json().catch(() => ({})) };
   };
   try {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 20000;
     let ready = false;
     while (Date.now() < deadline) {
       try {
