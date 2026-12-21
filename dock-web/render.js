@@ -38,15 +38,102 @@ export function canControl(state) {
   return canControlDevice(state, currentOf(state));
 }
 
-export function renderHealth(h) {
+export function renderAdbIdentity(state) {
   const el = $('adb-status');
   if (!el) return;
-  if (h.adb.available) {
-    el.innerHTML = `<span class="dot dot-online"></span><span>adb ${esc(h.adb.version || '就绪')}</span>`;
-    el.title = h.adb.path || '';
+  const h = state.health;
+  const adb = h && h.adb;
+  const devices = state.devices || [];
+  const online = devices.filter((d) => d.online).length;
+  const unauthorized = devices.filter((d) => d.state === 'unauthorized').length;
+
+  if (state.healthError) {
+    el.innerHTML = '<span class="dot dot-warn"></span><span>服务连接中断</span>';
+    el.title = '无法连接 DeviceDock 控制服务';
+  } else if (!adb || !adb.available) {
+    el.innerHTML = '<span class="dot dot-warn"></span><span>adb 未就绪</span>';
+    el.title = (adb && adb.error) || 'adb 不可用，可设置 DOCK_ADB 指向 adb 可执行文件';
   } else {
-    el.innerHTML = `<span class="dot dot-warn"></span><span>adb 未就绪</span>`;
-    el.title = h.adb.error || '可设置 DOCK_ADB 指向 adb 可执行文件';
+    const profile = adb.profile || { label: 'adb' };
+    const scan = state.scan || {};
+    const pending = Boolean(scan.gate && !scan.started);
+    let dot = online > 0 ? 'dot-online' : 'dot-muted';
+    let suffix = '';
+    if (pending) {
+      suffix = ' · 待扫描';
+    } else if (unauthorized > 0 && online === 0) {
+      dot = 'dot-warn';
+      suffix = ` · ${unauthorized} 台待授权`;
+    } else if (online > 0 && unauthorized > 0) {
+      suffix = ` · ${online} 在线 / ${unauthorized} 待授权`;
+    } else if (online > 0) {
+      suffix = ` · ${online} 在线`;
+    }
+    el.innerHTML = `<span class="dot ${dot}"></span><span>adb · ${esc(profile.label)}${esc(suffix)}</span>`;
+    const fp = profile.keyFingerprint ? ` · 指纹 ${profile.keyFingerprint}` : '';
+    el.title = pending
+      ? '服务已启动，尚未扫描设备：点击选择 adb 授权身份并扫描'
+      : `adb 授权身份：${profile.label}${profile.homeShort ? `（${profile.homeShort}）` : ''}${fp} · 点击切换/重新扫描`;
+  }
+  renderAdbPopover(state, { online, unauthorized, adb });
+}
+
+function renderAdbPopover(state, { online, unauthorized, adb }) {
+  const pop = $('adb-popover');
+  if (!pop) return;
+  const a = state.adb || {};
+  const profiles = a.profiles && a.profiles.length ? a.profiles : adb && adb.profile ? [adb.profile] : [];
+  const activeId = a.activeId || (adb && adb.profile && adb.profile.id) || 'system';
+  const selected = a.selected || activeId;
+  const switching = Boolean(a.switching || a.rescanning);
+  const options = $('adb-options');
+  if (options) {
+    options.innerHTML = profiles
+      .map((p) => {
+        const meta = [];
+        if (p.keyFingerprint) meta.push(`公钥指纹 ${esc(p.keyFingerprint)}`);
+        if (p.keyComment) meta.push(`备注 ${esc(p.keyComment)}`);
+        if (!p.available) meta.push(esc(p.reason || '不可用'));
+        const disabled = !p.available || switching;
+        return `<label class="adb-option${p.available ? '' : ' disabled'}${selected === p.id ? ' selected' : ''}">
+          <input type="radio" name="adb-profile" value="${esc(p.id)}" ${selected === p.id ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <span class="adb-option-main">
+            <span class="adb-option-name">${esc(p.label)}${p.id === activeId ? '<span class="adb-option-tag">当前</span>' : ''}</span>
+            <span class="adb-option-desc">${esc(p.description || '')}</span>
+            <span class="adb-option-meta">${esc(p.homeShort || p.home || '')}${meta.length ? ` · ${meta.join(' · ')}` : ''}</span>
+          </span>
+        </label>`;
+      })
+      .join('');
+  }
+  const stateEl = $('adb-state');
+  if (stateEl) {
+        if (unauthorized > 0) {
+      const vendor = profiles.find((p) => p.kind === 'vendor' && p.available);
+      stateEl.className = 'adb-state warn';
+      stateEl.innerHTML = `当前已授权 ${online} 台，<b>${unauthorized} 台未授权</b>。${
+        vendor ? `可切换到厂家公钥「${esc(vendor.label)}」免弹窗授权，` : ''
+      }或在手机上点「允许 USB 调试」。`;
+    } else if (online > 0) {
+      stateEl.className = 'adb-state ok';
+      stateEl.innerHTML = `当前已授权并在线 <b>${online}</b> 台`;
+    } else if (state.scan && state.scan.gate && !state.scan.started) {
+      stateEl.className = 'adb-state';
+      stateEl.textContent = '尚未扫描设备：请选择授权身份后点击「应用并扫描」，或在页面中央点击「扫描系统设备」';
+    } else {
+      stateEl.className = 'adb-state';
+      stateEl.textContent = '尚未扫描到在线设备';
+    }
+  }
+  const applyBtn = $('adb-apply-btn');
+  const rescanBtn = $('adb-rescan-btn');
+  if (applyBtn) {
+    applyBtn.disabled = switching || !adb || !adb.available || !profiles.length;
+    applyBtn.textContent = a.switching ? '切换中…' : a.rescanning ? '扫描中…' : '应用并扫描';
+  }
+  if (rescanBtn) {
+    rescanBtn.disabled = switching || !adb || !adb.available;
+    rescanBtn.textContent = a.rescanning ? '扫描中…' : '仅重新扫描';
   }
 }
 
@@ -142,7 +229,20 @@ export function renderInfo(state) {
   if (dev.online && p.model) {
     row('型号', esc(p.model));
     row('系统', `Android ${esc(p.androidVersion)} （SDK ${esc(p.sdk)}）`);
-    row('分辨率', `${p.width} × ${p.height}`);
+    const hasPhys = p.physicalWidth && p.physicalHeight;
+    const resText =
+      hasPhys && (p.physicalWidth !== p.width || p.physicalHeight !== p.height)
+        ? `${p.width} × ${p.height}（逻辑覆盖，物理 ${p.physicalWidth} × ${p.physicalHeight}）`
+        : `${p.width} × ${p.height}`;
+    row('分辨率', esc(resText));
+    const hw = p.hardware || {};
+    if (hw.soc || hw.cpuCores || hw.memTotalMb) {
+      const cpu = hw.cpuCores
+        ? `${hw.cpuCores} 核${hw.cpuMaxMhz ? ` @${(hw.cpuMaxMhz / 1000).toFixed(2)} GHz` : ''}`
+        : '';
+      const mem = hw.memTotalMb ? `${hw.memTotalMb} MB 内存` : '';
+      row('硬件', esc([hw.soc, cpu, mem].filter(Boolean).join(' · ') || '--'));
+    }
     row(
       '电量',
       battery
@@ -154,12 +254,26 @@ export function renderInfo(state) {
   } else {
     row('状态', '设备离线，等待重新发现');
   }
-  row(
-    '画面通道',
-    dev.streamSupported
-      ? `实时流 MJPEG · ${dev.metrics.streamFps ?? 0} FPS · ${dev.metrics.streamKb || '--'} KB/帧`
-      : '截图轮询（screencap PNG）',
-  );
+  const m = dev.metrics || {};
+  // 画面通道按服务端实际推流的通道显示，避免把 scrcpy WebSocket 误标成 MJPEG
+  const activeChannel = m.streamActive
+    ? m.streamChannel || (dev.scrcpySupported ? 'scrcpy' : dev.streamSupported ? 'mjpeg' : null)
+    : null;
+  let streamText;
+  if (activeChannel === 'scrcpy') {
+    const fps = m.streamFps ?? 0;
+    const hint = fps < 20 ? ' · 静态画面按变化推帧，帧率偏低属正常' : '';
+    streamText = `scrcpy WebSocket（H.264 → WebCodecs）· ${fps} FPS · ${m.streamKb || '--'} KB/帧${hint}`;
+  } else if (activeChannel === 'mjpeg') {
+    streamText = `实时流 MJPEG（兜底通道）· ${m.streamFps ?? 0} FPS · ${m.streamKb || '--'} KB/帧`;
+  } else if (dev.scrcpySupported) {
+    streamText = 'scrcpy WebSocket 就绪（上限 60 FPS；机池为低频预览，申请占用后右侧实时）';
+  } else if (dev.streamSupported) {
+    streamText = '实时流 MJPEG 就绪（30 FPS；机池为低频预览，申请占用后实时）';
+  } else {
+    streamText = '截图轮询（screencap PNG）';
+  }
+  row('画面通道', esc(streamText));
   row('最近截屏', `${dev.metrics.screenshotMs ?? '--'} ms · 共 ${dev.metrics.screenshots} 帧`, true);
   row('最近操作', `${dev.metrics.actionMs ?? '--'} ms · 共 ${dev.metrics.actions} 次`, true);
   row('最近心跳', fmtTime(dev.lastSeenAt), true);
@@ -247,6 +361,7 @@ export function renderLogs(state) {
 
 export function renderAll(state) {
   renderTelemetry(state);
+  renderAdbIdentity(state);
   renderHeader(state);
   renderInfo(state);
   syncControls(state);

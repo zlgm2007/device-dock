@@ -18,6 +18,7 @@ const {
   encodeKeycode,
   encodeText,
   encodeTouch,
+  encodeResetVideo,
   encodeWsMeta,
   encodeWsVideo,
 } = require('../dock-control/scrcpy-protocol');
@@ -145,7 +146,82 @@ function testScrcpyProtocolParserAndControl() {
   assert.equal(pk5[0].isConfig, true);
   assert.equal(pk5[1].isKeyFrame, true);
   assert.equal(pk5[1].ptsUs, 5000n);
+
+  // v5 编码器重置后重发 session meta（bit63 + width/height），随后是新的 config/keyframe/delta；
+  // 解析器必须正确跳过 12 字节 session 头，不能把它当成普通视频包导致后续字节失步。
+  const sessHdr = Buffer.alloc(12);
+  sessHdr.writeBigUInt64BE((1n << 63n) | 432n, 0);
+  sessHdr.writeUInt32BE(960, 8);
+  const cfg5b = Buffer.alloc(12);
+  cfg5b.writeBigUInt64BE(1n << 62n, 0);
+  cfg5b.writeUInt32BE(cfgData.length, 8);
+  const key5b = Buffer.alloc(12);
+  key5b.writeBigUInt64BE((1n << 61n) | 9000n, 0);
+  key5b.writeUInt32BE(keyData.length, 8);
+  const delta5b = Buffer.alloc(12);
+  delta5b.writeBigUInt64BE(9100n, 0);
+  delta5b.writeUInt32BE(keyData.length, 8);
+  const afterReset = Buffer.concat([sessHdr, cfg5b, cfgData, key5b, keyData, delta5b, keyData]);
+  p5.push(afterReset.subarray(0, 7));
+  p5.push(afterReset.subarray(7));
+  assert.equal(m5.length, 2);
+  assert.equal(m5[1].width, 432);
+  assert.equal(m5[1].height, 960);
+  assert.equal(pk5.length, 5);
+  assert.equal(pk5[2].isConfig, true);
+  assert.equal(pk5[3].isKeyFrame, true);
+  assert.equal(pk5[3].ptsUs, 9000n);
+  assert.equal(pk5[4].isKeyFrame, false);
+  assert.equal(pk5[4].ptsUs, 9100n);
+
+  const rst = encodeResetVideo();
+  assert.equal(SCRCPY_CONTROL.RESET_VIDEO, 17);
+  assert.deepEqual([...rst], [17]);
   console.log('  ✓ scrcpy 视频流解析与触控/按键/文本控制协议编码正确');
+}
+
+function testKeyFrameResetOnStaleJoin() {
+  const sentCtrl = [];
+  const session = new ScrcpyDeviceSession({
+    deviceId: 'MOCK-KF',
+    adb: 'adb',
+    serverPath: 'scrcpy-server',
+    version: '5.1',
+    config: {},
+    pool: { updateStream: () => {} },
+    logger: { log: () => {}, warn: () => {} },
+  });
+  session.ready = true;
+  session.meta = { width: 540, height: 960, codecId: 0x68323634 };
+  session.keyFramePacket = { isConfig: false, isKeyFrame: true, ptsUs: 1000n, data: Buffer.from([0x65, 1, 2]) };
+  session.controlSocket = {
+    destroyed: false,
+    write(buf) {
+      sentCtrl.push(buf);
+      return true;
+    },
+  };
+
+  // 缓存关键帧后面已有增量帧：新观看端加入需请求服务端重置编码器拿新关键帧
+  session.deltaSinceKeyFrame = 5;
+  const ws1 = { sent: [], sendBinary(b) { this.sent.push(b); }, on() {}, close() {} };
+  session.addClient(ws1);
+  assert.equal(sentCtrl.length, 1);
+  assert.deepEqual([...sentCtrl[0]], [17]);
+  assert.equal(session.clients.size, 1);
+
+  // 关键帧仍然新鲜（尚无增量帧）：直接补发缓存，不应再次重置
+  session.deltaSinceKeyFrame = 0;
+  const ws2 = { sent: [], sendBinary(b) { this.sent.push(b); }, on() {}, close() {} };
+  session.addClient(ws2);
+  assert.equal(sentCtrl.length, 1);
+  assert.equal(ws2.sent[0][0], WS_MSG.META);
+  assert.equal(ws2.sent[1][0], WS_MSG.VIDEO);
+  assert.equal(ws2.sent[1][1], 2); // keyframe bit
+
+  session.stop('test done');
+  assert.equal(session.clients.size, 0);
+  console.log('  ✓ 新观看端加入时按需 RESET_VIDEO 请求关键帧 / 缓存新鲜时直接补发');
 }
 
 async function testWsUpgradeAndControlRouting() {
@@ -223,6 +299,10 @@ if (args.includes('app_process')) { setInterval(() => {}, 1000); }
     `GET /api/devices/MOCK-001/ws HTTP/1.1\r\nHost: 127.0.0.1:${httpPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
   );
 
+  // 先等 WS 握手完成并加入会话，再让 mock 编码器发流：否则机器繁忙时握手晚于首批视频包，
+  // 帧会在客户端加入前被广播丢弃，测试偶发收不到 VIDEO 帧。
+  for (let i = 0; i < 150 && session.clients.size === 0; i += 1) await sleep(10);
+
   // Directly attach video & control sockets to session to test WS broadcast + AdbProvider routing
   const vSock = net.createConnection({ host: '127.0.0.1', port: mockPort });
   await new Promise((r) => vSock.once('connect', r));
@@ -261,7 +341,10 @@ if (args.includes('app_process')) { setInterval(() => {}, 1000); }
     }
   });
 
-  await sleep(150);
+  for (let i = 0; i < 150; i += 1) {
+    if (handshakeDone && wsFrames.some((f) => f[0] === WS_MSG.META) && wsFrames.some((f) => f[0] === WS_MSG.VIDEO)) break;
+    await sleep(10);
+  }
   assert.ok(handshakeDone, 'WebSocket 握手应成功');
   assert.ok(wsFrames.some((f) => f[0] === WS_MSG.META), '客户端应收到 WS META 帧');
   assert.ok(wsFrames.some((f) => f[0] === WS_MSG.VIDEO), '客户端应收到 WS H.264 视频帧');
@@ -297,8 +380,9 @@ async function main() {
   console.log('scrcpy & WebSocket 低延迟通道测试');
   testWsFrameRoundtrip();
   testScrcpyProtocolParserAndControl();
+  testKeyFrameResetOnStaleJoin();
   await testWsUpgradeAndControlRouting();
-  console.log('\n全部通过：3 项检查 ✅');
+  console.log('\n全部通过：4 项检查 ✅');
 }
 
 main().catch((err) => {

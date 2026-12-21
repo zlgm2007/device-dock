@@ -150,3 +150,77 @@
   .insp-pane[data-insp-pane="control"], .insp-pane[data-insp-pane="network"] { overflow: visible; }
   .net-card { max-height: 72vh; }
 }
+
+/* ---------- 单机控制 tab：占用成功后的单台设备大画面与快捷操作 ---------- */
+.insp-tabs.has-solo { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.insp-pane[data-insp-pane="solo"] { overflow: hidden; }
+.solo-card {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: 9px;
+  padding: 11px 11px 12px;
+  overflow-y: auto; padding-right: 9px;
+}
+.solo-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.solo-title-wrap { min-width: 0; flex: 1; }
+.solo-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.solo-title-row h2 {
+  margin: 0; font-size: 13.5px; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.solo-meta {
+  margin-top: 3px; font-size: 10.5px; color: var(--text-faint); line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.solo-head-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; }
+.solo-head-actions .btn { height: 26px; padding: 0 9px; font-size: 11px; }
+
+.solo-chips { flex: none; display: flex; gap: 5px; flex-wrap: wrap; }
+.solo-chip {
+  height: 24px; padding: 0 9px; border-radius: 99px;
+  background: rgba(20, 32, 49, 0.85); border: 1px solid var(--border);
+  color: var(--text-dim); font-size: 11px; font-weight: 500;
+  white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.solo-chip:hover { color: var(--text); border-color: var(--border-strong); }
+.solo-chip.active { color: #7dd3fc; background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.42); }
+
+.solo-stage { flex: none; position: relative; display: flex; justify-content: center; align-items: center; min-height: 200px; }
+.solo-wall { width: 100%; justify-content: center; }
+.solo-wall .device-panel {
+  width: 100%; padding: 4px 4px 2px; gap: 0;
+  background: transparent; border-color: transparent; box-shadow: none; transform: none !important;
+}
+.solo-wall .device-panel.selected,
+.solo-wall .device-panel:hover {
+  background: transparent; border-color: transparent; box-shadow: none; transform: none !important;
+}
+.solo-wall .panel-head,
+.solo-wall .panel-foot,
+.solo-wall .panel-focus-badge { display: none !important; }
+.solo-wall .phone-frame {
+  height: clamp(300px, calc(100vh - 380px), 560px);
+  min-height: 260px; padding: 7px; border-radius: 30px;
+}
+.solo-wall .screen-box { border-radius: 24px; }
+
+.solo-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 30px 16px; text-align: center;
+}
+.solo-empty-title { font-size: 12.5px; font-weight: 600; color: var(--text-dim); }
+
+.solo-controls { flex: none; display: flex; flex-direction: column; gap: 7px; padding-top: 2px; }
+.solo-keys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+.solo-key { height: 30px; padding: 0 3px; font-size: 10.5px; border-radius: 8px; }
+.solo-card .text-row input { height: 30px; font-size: 11.5px; }
+.solo-card .text-row .btn { height: 30px; }
+
+@media (max-width: 1040px) {
+  .insp-tabs.has-solo { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 11px; }
+}
+@media (max-width: 860px) {
+  .insp-pane[data-insp-pane="solo"] { overflow: visible; }
+  .solo-card { overflow: visible; }
+  .solo-wall .phone-frame { height: min(56vh, 480px); }
+}

@@ -95,6 +95,8 @@ export function bindWallGestures(wall, wallEl) {
     const p1 = toDev(d.x, d.y);
     const p2 = toDev(e.clientX, e.clientY);
     wall.ripple(box, e.clientX - rect.left, e.clientY - rect.top);
+    // 机池为低频预览：点击只聚焦/选中设备，不下发慢速 adb 点击/滑动；实时操作请到右侧「单机控制」
+    if (wall.preview) return;
     if (d.realtimeTouch && wall.sendTouch) {
       wall.sendTouch(d.id, 1, e.pointerId, p2.x, p2.y);
       return;

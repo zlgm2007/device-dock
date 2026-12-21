@@ -67,11 +67,12 @@ class AppCaptureSession {
   adb(args, timeout = 15000) {
     const exe = this.provider && this.provider.adb;
     if (!exe) return Promise.reject(new Error('adb 不可用'));
+    const env = typeof this.provider.adbEnv === 'function' ? this.provider.adbEnv() : process.env;
     return new Promise((resolve, reject) => {
       execFile(
         exe,
         ['-s', this.device.serial, ...args],
-        { timeout, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+        { timeout, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, env },
         (err, stdout, stderr) => {
           if (err) return reject(new Error(String(stderr || err.message || 'adb 执行失败').trim()));
           resolve(String(stdout || ''));

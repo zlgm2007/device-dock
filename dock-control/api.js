@@ -45,7 +45,7 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-function createApi({ pool, providers, config, hub, logbook, capture }) {
+function createApi({ pool, providers, config, hub, logbook, capture, identity, switchAdbProfile, startScan, scanInfo }) {
   const startedAt = Date.now();
 
   function requireCapture() {
@@ -66,7 +66,11 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
         path: adb ? adb.adb : null,
         version: adb ? adb.version : null,
         error: adb ? adb.lastError : '未启用 adb 通道',
+        profile: identity ? identity.describeActive() : null,
+        switching: identity ? identity.switching : false,
+        managed: identity ? identity.managed : false,
       },
+      scan: typeof scanInfo === 'function' ? scanInfo() : { started: true, gate: false, scannedAt: pool.lastRefreshAt || null },
       stream: {
         enabled: Boolean(adb && adb.supportsStream),
         ffmpeg: adb ? adb.ffmpeg : null,
@@ -106,14 +110,80 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
     if (!adb || !adb.available) throw new HttpError(400, 'adb 不可用，无法发起无线连接');
     try {
       const output = await adb.connect(address);
-      await pool.refresh();
-      return { ok: true, output, devices: pool.listDevices() };
+      let devices;
+      if (typeof startScan === 'function') devices = (await startScan({ ensureAdb: false })).devices;
+      else {
+        await pool.refresh();
+        devices = pool.listDevices();
+      }
+      return { ok: true, output, scan: typeof scanInfo === 'function' ? scanInfo() : undefined, devices };
     } catch (err) {
       throw new HttpError(502, `连接失败：${err.message}`);
     }
   }
 
   const routes = [
+    {
+      method: 'GET',
+      pattern: /^\/api\/adb\/profiles$/,
+      handle: async () => {
+        if (!identity) throw new HttpError(503, 'adb 授权身份模块不可用');
+        return {
+          status: 200,
+          body: {
+            activeId: identity.activeId,
+            active: identity.describeActive(),
+            switching: identity.switching,
+            managed: identity.managed,
+            profiles: identity.listProfiles(),
+          },
+        };
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/adb\/profiles\/select$/,
+      handle: async ({ req }) => {
+        if (!identity || typeof switchAdbProfile !== 'function') {
+          throw new HttpError(503, 'adb 授权身份模块不可用');
+        }
+        const body = await readJson(req);
+        const result = await switchAdbProfile({
+          id: String(body.id || 'system'),
+          customHome: body.customHome ? String(body.customHome) : undefined,
+        });
+        // 首次选择身份后立即进入扫描流程（启动门控）；已扫描时 startScan 只做一次刷新
+        if (typeof startScan === 'function') {
+          await startScan({ ensureAdb: result.changed === false });
+        }
+        return {
+          status: 200,
+          body: {
+            ...result,
+            activeId: identity.activeId,
+            scan: typeof scanInfo === 'function' ? scanInfo() : undefined,
+            devices: pool.listDevices(),
+          },
+        };
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/adb\/refresh$/,
+      handle: async () => {
+        if (typeof startScan === 'function') await startScan();
+        else await pool.refresh();
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            active: identity ? identity.describeActive() : null,
+            scan: typeof scanInfo === 'function' ? scanInfo() : undefined,
+            devices: pool.listDevices(),
+          },
+        };
+      },
+    },
     {
       method: 'GET',
       pattern: /^\/api\/health$/,
@@ -132,14 +202,26 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
     {
       method: 'GET',
       pattern: /^\/api\/devices\/([^/]+)\/screen$/,
-      handle: async ({ res, params }) => {
-        const shot = await pool.screenshot(params[0]);
+      handle: async ({ res, params, url }) => {
+        const dev = pool.requireOnline(params[0]);
+        const provider = pool.providerOf(dev);
+        // 支持 scrcpy 的真机禁止被旧版页面用截图轮询（每次 8s 超时会拖死界面）：
+        // 新版前端若确需兜底截图会显式带 fallback=1；旧页面不带则快速返回提示，让其刷新。
+        if (provider && provider.supportsScrcpy && url.searchParams.get('fallback') !== '1') {
+          throw new HttpError(
+            409,
+            '该设备已启用 scrcpy WebSocket 低延迟通道，截图轮询已停用；请强制刷新页面（Cmd+Shift+R）加载新版前端',
+          );
+        }
+        const shot = await pool.screenshot(params[0], { preview: url.searchParams.get('preview') !== '0' });
         res.writeHead(200, {
           'Content-Type': shot.mime,
           'Cache-Control': 'no-store',
           'X-Dock-Width': String(shot.width),
           'X-Dock-Height': String(shot.height),
           'X-Dock-Capture-Ms': String(shot.captureMs),
+          'X-Dock-Shot': shot.stale ? 'stale' : shot.cached ? 'cached' : 'fresh',
+          'X-Dock-Shot-Age-Ms': String(shot.ageMs || 0),
         });
         res.end(shot.buffer);
         return null;
@@ -339,8 +421,20 @@ function createApi({ pool, providers, config, hub, logbook, capture }) {
     },
   ];
 
+  // 切换 adb 授权身份期间拒绝会触发 adb 调用的接口，避免 adb 客户端在 server 切换窗口内
+  // 自动拉起旧身份 server（多 server 抢 USB 设备会导致部分设备 read failed 失联）。
+  const ADB_BUSY_PATHS = [
+    /^\/api\/devices\/connect$/,
+    /^\/api\/devices\/[^/]+\/(screen|stream|action|lease|release|network\/(start|stop|clear))$/,
+    /^\/api\/adb\/refresh$/,
+  ];
+
   return async function handleApi(req, res, url) {
     const pathname = url.pathname;
+    if (identity && identity.switching && ADB_BUSY_PATHS.some((re) => re.test(pathname))) {
+      sendJson(res, 409, { error: '正在切换 adb 授权身份，请稍候再试' });
+      return;
+    }
     for (const route of routes) {
       if (route.method !== req.method) continue;
       const match = route.pattern.exec(pathname);
