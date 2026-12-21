@@ -37,9 +37,13 @@
 
 ```bash
 npm run check   # 环境自检（Node / adb / scrcpy / ffmpeg / 设备）
-npm start       # 启动工作台 http://127.0.0.1:8787/
+npm start       # 前台启动工作台 http://127.0.0.1:8787/
 npm run demo    # 无真机演示模式
 npm test        # 运行测试套件
+
+# 后台运行（推荐日常使用）
+./start.sh      # 后台启动，日志写入 logs/device-dock.log
+./stop.sh       # 停止服务
 ```
 
 ## 文档

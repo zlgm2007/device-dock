@@ -226,3 +226,5 @@ __marimo__/
 /data/
 
 /soft/
+# DeviceDock runtime logs
+/logs/
